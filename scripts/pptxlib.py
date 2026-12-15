@@ -1,0 +1,591 @@
+# -*- coding: utf-8 -*-
+"""Uniform PPTX API for the deck scripts.
+
+Backend selection order:
+  1. python-pptx (full template inheritance),
+  2. one-time `pip install python-pptx` (<=240 s),
+  3. pptx_min (stdlib-only minimal builder; no template inheritance, no notes).
+
+Both backends expose the same Deck/Slide facade so deck_build logic stays
+single-sourced. The chosen backend is recorded in build_log and result.json.
+"""
+import os
+import sys
+
+_THIS = os.path.dirname(os.path.abspath(__file__))
+if _THIS not in sys.path:
+    sys.path.insert(0, _THIS)
+
+from common import emu_in  # noqa: E402
+
+_BACKEND = None
+
+
+def _cache_dir():
+    return os.environ.get("WORK_DIR", "/app/work")
+
+
+def ensure_pptx():
+    """Pick a backend; returns 'python-pptx' or 'min'. Caches the decision."""
+    global _BACKEND
+    if _BACKEND:
+        return _BACKEND
+    if os.environ.get("FORCE_PPTX_MIN") == "1":
+        _BACKEND = "min"
+        return _BACKEND
+    try:
+        import pptx  # noqa: F401
+
+        _BACKEND = "python-pptx"
+        return _BACKEND
+    except ImportError:
+        pass
+    cache = os.path.join(_cache_dir(), "pptx_backend.txt")
+    if os.path.exists(cache):
+        try:
+            with open(cache, "r", encoding="utf-8") as f:
+                _BACKEND = f.read().strip() or "min"
+            if _BACKEND == "python-pptx":
+                import pptx  # noqa: F401
+            return _BACKEND
+        except Exception:
+            pass
+    code = 1
+    try:
+        import subprocess
+
+        p = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "python-pptx"],
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        code = p.returncode
+    except Exception:
+        code = 1
+    if code == 0:
+        try:
+            import pptx  # noqa: F401
+
+            _BACKEND = "python-pptx"
+        except ImportError:
+            _BACKEND = "min"
+    else:
+        _BACKEND = "min"
+    try:
+        os.makedirs(_cache_dir(), exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as f:
+            f.write(_BACKEND)
+    except Exception:
+        pass
+    return _BACKEND
+
+
+def ph_kind(ph):
+    """Normalize a placeholder to kind: title/subtitle/body/picture/date/footer/slide_number/other."""
+    try:
+        t = str(ph.placeholder_format.type).upper()
+        idx = ph.placeholder_format.idx
+    except Exception:
+        return "other"
+    if "CENTER_TITLE" in t or "TITLE" in t:
+        return "title"
+    if "SUBTITLE" in t:
+        return "subtitle"
+    if "PICTURE" in t or "CLIP_ART" in t or "MEDIA" in t:
+        return "picture"
+    if "DATE" in t:
+        return "date"
+    if "FOOTER" in t:
+        return "footer"
+    if "SLIDE_NUMBER" in t or "SLIDE_NUM" in t:
+        return "slide_number"
+    if "BODY" in t or "OBJECT" in t or "CONTENT" in t or "TEXT" in t or "CHART" in t or "TABLE" in t:
+        return "body"
+    if idx == 0:
+        return "title"
+    if idx == 1:
+        return "body"
+    return "other"
+
+
+def open_template(path):
+    """Return a Deck for *path*, or None when the backend cannot parse templates."""
+    backend = ensure_pptx()
+    if backend == "python-pptx":
+        from pptx import Presentation
+
+        return PptxDeck(Presentation(path))
+    return None
+
+
+def new_fallback(w_in=13.333, h_in=7.5):
+    """Fallback deck (pptx_min backend)."""
+    from pptx_min import MinDeck
+
+    return MinDeckFacade(MinDeck(w_in, h_in))
+
+
+# --------------------------------------------------------------------------
+# python-pptx backend
+# --------------------------------------------------------------------------
+class PptxDeck(object):
+    backend = "python-pptx"
+    inheritance = True
+
+    def __init__(self, prs):
+        self.prs = prs
+        self.w_in = round(prs.slide_width / 914400.0, 3)
+        self.h_in = round(prs.slide_height / 914400.0, 3)
+        self.layouts = []
+        for i, lay in enumerate(prs.slide_layouts):
+            phs = []
+            for ph in lay.placeholders:
+                try:
+                    x, y = emu_in(ph.left), emu_in(ph.top)
+                    w, h = emu_in(ph.width), emu_in(ph.height)
+                except Exception:
+                    x = y = w = h = None
+                try:
+                    prompt = ph.text_frame.text
+                except Exception:
+                    prompt = ""
+                vert = False
+                try:
+                    from pptx.oxml.ns import qn as _qn
+
+                    txbody = ph._element.find(_qn("p:txBody"))
+                    if txbody is not None:
+                        bodyPr = txbody.find(_qn("a:bodyPr"))
+                        if bodyPr is not None and bodyPr.get("vert") in ("eaVert", "vert", "vert270"):
+                            vert = True
+                except Exception:
+                    pass
+                phs.append({
+                    "idx": ph.placeholder_format.idx,
+                    "type": ph_kind(ph),
+                    "name": ph.name or "",
+                    "x": x, "y": y, "w": w, "h": h,
+                    "prompt": prompt,
+                    "vert": vert,
+                })
+            self.layouts.append({
+                "idx": i,
+                "name": lay.name or ("Layout %d" % (i + 1)),
+                "placeholders": phs,
+            })
+        self.masters = [{"index": i, "layouts": len(m.slide_layouts)} for i, m in enumerate(prs.slide_masters)]
+        self.theme_fonts = self._theme_fonts()
+        self.colors = self._theme_colors()
+
+    def _theme_xml_root(self):
+        try:
+            from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+            from lxml import etree
+
+            master = self.prs.slide_masters[0]
+            theme_part = master.part.part_related_by(RT.THEME)
+            return etree.fromstring(theme_part.blob)
+        except Exception:
+            return None
+
+    def _theme_fonts(self):
+        out = {"major_latin": None, "minor_latin": None, "major_ea": None, "minor_ea": None}
+        root = self._theme_xml_root()
+        if root is None:
+            return out
+        A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        for role in ("major", "minor"):
+            for script in ("latin", "ea"):
+                els = root.findall(".//{%s}%sFont/{%s}%s" % (A, role, A, script))
+                if els:
+                    out["%s_%s" % (role, script)] = els[0].get("typeface")
+        return out
+
+    def _theme_colors(self):
+        out = {}
+        root = self._theme_xml_root()
+        if root is None:
+            return out
+        A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        for name in ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3",
+                     "accent4", "accent5", "accent6", "hlink", "folHlink"]:
+            els = root.findall(".//{%s}clrScheme/{%s}%s" % (A, A, name))
+            if not els:
+                continue
+            c = els[0][0]
+            if c.tag.endswith("sysClr"):
+                val = c.get("lastClr")
+            else:
+                val = c.get("val")
+            if val:
+                out[name] = val.upper()
+        return out
+
+    def slides_info(self):
+        info = []
+        for n, s in enumerate(self.prs.slides, start=1):
+            shapes = []
+            for sh in s.shapes:
+                text = ""
+                if sh.has_text_frame:
+                    text = sh.text_frame.text[:120].replace("\n", " / ")
+                shapes.append({
+                    "type": str(sh.shape_type),
+                    "name": sh.name or "",
+                    "text": text,
+                    "is_picture": str(sh.shape_type).find("PICTURE") >= 0,
+                })
+            info.append({
+                "n": n,
+                "layout": s.slide_layout.name if s.slide_layout is not None else None,
+                "shapes": shapes,
+            })
+        return info
+
+    def clear_slides(self):
+        """Remove all pre-existing slides (template sample pages) and their parts."""
+        from pptx.oxml.ns import qn
+
+        prs = self.prs
+        xml_slides = prs.slides._sldIdLst
+        removed = 0
+        for sld_id in list(xml_slides):
+            r_id = sld_id.get(qn("r:id"))
+            if r_id:
+                try:
+                    prs.part.drop_rel(r_id)
+                except Exception:
+                    pass
+            xml_slides.remove(sld_id)
+            removed += 1
+        return removed
+
+    def add_slide(self, layout_idx):
+        slide = self.prs.slides.add_slide(self.prs.slide_layouts[layout_idx])
+        return PptxSlide(self, slide, layout_idx)
+
+    def save(self, path):
+        d = os.path.dirname(os.path.abspath(path))
+        os.makedirs(d, exist_ok=True)
+        self.prs.save(path)
+        return path
+
+
+class PptxSlide(object):
+    def __init__(self, deck, slide, layout_idx):
+        self.deck = deck
+        self._slide = slide
+        self.layout_idx = layout_idx
+
+    def layout_name(self):
+        lay = self._slide.slide_layout
+        return lay.name if lay is not None else None
+
+    def master_name(self):
+        try:
+            return self._slide.slide_layout.slide_master.name or "Master"
+        except Exception:
+            return "Master"
+
+    def ph(self, kind):
+        for ph in self._slide.placeholders:
+            if ph_kind(ph) == kind:
+                return ph
+        return None
+
+    def remove_ph(self, kind):
+        ph = self.ph(kind)
+        if ph is not None:
+            sp = ph._element
+            sp.getparent().remove(sp)
+            return True
+        return False
+
+    def remove_phs(self, kind, keep=None):
+        """Remove every placeholder of *kind* except *keep* (a ph shape)."""
+        removed = []
+        for ph in list(self._slide.placeholders):
+            if ph_kind(ph) != kind:
+                continue
+            same = False
+            if keep is not None:
+                try:
+                    same = ph._element is keep._element
+                except Exception:
+                    same = ph is keep
+            if same:
+                continue
+            sp = ph._element
+            sp.getparent().remove(sp)
+            try:
+                removed.append(ph.placeholder_format.idx)
+            except Exception:
+                removed.append(-1)
+        return removed
+
+    def set_footer(self, text):
+        ph = self.ph("footer")
+        if ph is None or not ph.has_text_frame:
+            return None
+        from pptx.util import Pt
+
+        tf = ph.text_frame
+        tf.clear()
+        run = tf.paragraphs[0].add_run()
+        run.text = text
+        run.font.size = Pt(9)
+        return ph
+
+    def set_page_number(self, text):
+        ph = self.ph("slide_number")
+        if ph is None or not ph.has_text_frame:
+            return None
+        tf = ph.text_frame
+        tf.clear()
+        run = tf.paragraphs[0].add_run()
+        run.text = text
+        return ph
+
+    def resize_ph(self, kind, w_in=None, h_in=None):
+        ph = self.ph(kind)
+        if ph is None:
+            return None
+        from pptx.util import Inches
+
+        if w_in is not None:
+            ph.width = Inches(w_in)
+        if h_in is not None:
+            ph.height = Inches(h_in)
+        return ph
+
+    @staticmethod
+    def _style_run(run, text, size_pt, bold, color_hex, latin, ea):
+        from pptx.util import Pt
+        from pptx.dml.color import RGBColor
+        from pptx.oxml.ns import qn
+
+        run.text = text
+        run.font.size = Pt(size_pt)
+        run.font.bold = bool(bold)
+        run.font.color.rgb = RGBColor.from_string(color_hex)
+        if latin:
+            run.font.name = latin
+        if ea:
+            rPr = run._r.get_or_add_rPr()
+            ea_el = rPr.find(qn("a:ea"))
+            if ea_el is None:
+                ea_el = rPr.makeelement(qn("a:ea"), {})
+                latin_el = rPr.find(qn("a:latin"))
+                if latin_el is not None:
+                    latin_el.addnext(ea_el)
+                else:
+                    rPr.append(ea_el)
+            ea_el.set("typeface", ea)
+        return run
+
+    def set_title(self, text, size_pt=28, bold=True, color="1F1F1F", latin=None, ea=None):
+        ph = self.ph("title")
+        if ph is None:
+            return None
+        tf = ph.text_frame
+        tf.clear()
+        p = tf.paragraphs[0]
+        self._style_run(p.add_run(), text, size_pt, bold, color,
+                        latin or self.deck.theme_fonts.get("major_latin") or "Calibri",
+                        ea or self.deck.theme_fonts.get("major_ea") or "Noto Sans CJK SC")
+        return ph
+
+    def set_subtitle(self, text, size_pt=18, color="404040", latin=None, ea=None):
+        ph = self.ph("subtitle")
+        if ph is None:
+            return None
+        tf = ph.text_frame
+        tf.clear()
+        p = tf.paragraphs[0]
+        self._style_run(p.add_run(), text, size_pt, False, color,
+                        latin or self.deck.theme_fonts.get("minor_latin") or "Calibri",
+                        ea or self.deck.theme_fonts.get("minor_ea") or "Noto Sans CJK SC")
+        return ph
+
+    def set_body(self, paragraphs, sizes=(18, 16, 14), color="1F1F1F", latin=None, ea=None):
+        """paragraphs: [{text, level, bold}] -> fills the first body placeholder."""
+        ph = self.ph("body")
+        if ph is None:
+            return None
+        from pptx.util import Pt
+
+        tf = ph.text_frame
+        tf.clear()
+        latin = latin or self.deck.theme_fonts.get("minor_latin") or "Calibri"
+        ea = ea or self.deck.theme_fonts.get("minor_ea") or "Noto Sans CJK SC"
+        for i, para in enumerate(paragraphs):
+            p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            p.level = max(0, min(int(para.get("level", 0)), len(sizes) - 1))
+            p.space_after = Pt(6)
+            self._style_run(p.add_run(), para.get("text", ""),
+                            sizes[p.level], para.get("bold", False), color, latin, ea)
+        return ph
+
+    def add_textbox(self, x, y, w, h, paragraphs, size_pt=14, color="1F1F1F",
+                    latin=None, ea=None, name="TextBox", align=None, bullet=True):
+        from pptx.util import Inches, Pt
+
+        tb = self._slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        tb.name = name
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.margin_left = 0
+        tf.margin_right = 0
+        tf.margin_top = 0
+        tf.margin_bottom = 0
+        latin = latin or self.deck.theme_fonts.get("minor_latin") or "Calibri"
+        ea = ea or self.deck.theme_fonts.get("minor_ea") or "Noto Sans CJK SC"
+        for i, para in enumerate(paragraphs):
+            p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            p.level = max(0, min(int(para.get("level", 0)), 2))
+            p.space_after = Pt(6)
+            if align:
+                from pptx.enum.text import PP_ALIGN
+
+                p.alignment = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "r": PP_ALIGN.RIGHT}.get(align, PP_ALIGN.LEFT)
+            text = para.get("text", "")
+            if bullet and para.get("bullet", True) and text:
+                text = ("\u2022 " if para.get("level", 0) == 0 else "\u2013 ") + text
+            self._style_run(p.add_run(), text, size_pt, para.get("bold", False), color, latin, ea)
+        return tb
+
+    def add_picture(self, path, x, y, w, h, fit="contain"):
+        from pptx.util import Inches
+
+        from pptx_min import image_size
+
+        info = image_size(path)
+        if info is None:
+            raise ValueError("cannot determine image size for %s" % path)
+        iw, ih, _ext = info
+        scale = min(w / iw, h / ih) if fit == "contain" else max(w / iw, h / ih)
+        dw, dh = iw * scale, ih * scale
+        dx, dy = x + (w - dw) / 2.0, y + (h - dh) / 2.0
+        self._slide.shapes.add_picture(path, Inches(dx), Inches(dy), Inches(dw), Inches(dh))
+        return {"x": round(dx, 3), "y": round(dy, 3), "w": round(dw, 3), "h": round(dh, 3),
+                "scale": round(scale, 4), "fit": fit, "src_w": iw, "src_h": ih}
+
+    def set_notes(self, text):
+        try:
+            self._slide.notes_slide.notes_text_frame.text = text
+            return True
+        except Exception:
+            return False
+
+
+# --------------------------------------------------------------------------
+# pptx_min backend facade
+# --------------------------------------------------------------------------
+class MinDeckFacade(object):
+    backend = "pptx_min"
+    inheritance = False
+
+    def __init__(self, deck):
+        self.deck = deck
+        self.w_in = deck.w_in
+        self.h_in = deck.h_in
+        self.layouts = [dict(d) for d in deck.layouts]
+        self.masters = [{"index": 0, "layouts": 1}]
+        self.theme_fonts = dict(deck.theme_fonts)
+        self.colors = dict(deck.colors)
+
+    def slides_info(self):
+        return []
+
+    def clear_slides(self):
+        return 0
+
+    def add_slide(self, layout_idx):
+        return MinSlideFacade(self, self.deck.add_slide(layout_idx), layout_idx)
+
+    def save(self, path):
+        return self.deck.save(path)
+
+
+class MinSlideFacade(object):
+    def __init__(self, deck, slide, layout_idx):
+        self.deck = deck
+        self._slide = slide
+        self.layout_idx = layout_idx
+
+    def layout_name(self):
+        return self.deck.layouts[self.layout_idx]["name"]
+
+    def master_name(self):
+        return "Master (pptx_min)"
+
+    def ph(self, kind):
+        return None
+
+    def remove_ph(self, kind):
+        return False
+
+    def set_title(self, text, size_pt=28, bold=True, color="1F1F1F", latin=None, ea=None):
+        self._slide.title_box([text], size_pt=size_pt, bold=bold, color=color)
+        self._slide.latin_used = latin
+        return "textbox"
+
+    def set_subtitle(self, text, size_pt=18, color="404040", latin=None, ea=None):
+        from common import in_emu
+
+        w = self.deck.w_in
+        self._slide.text_box(
+            [{"runs": [{"text": text, "bold": False}], "level": 0, "bullet": False, "align": "l"}],
+            size_pt, color, x=in_emu(0.5), y=in_emu(1.6), w=in_emu(w - 1.0), h=in_emu(0.6),
+        )
+        return "textbox"
+
+    def set_body(self, paragraphs, sizes=(18, 16, 14), color="1F1F1F", latin=None, ea=None):
+        paras = [{"runs": [{"text": p.get("text", ""), "bold": p.get("bold", False)}],
+                  "level": p.get("level", 0), "bullet": True, "align": "l"} for p in paragraphs]
+        self._slide.body_box(paras, size_pt=sizes[0], color=color)
+        return "textbox"
+
+    def add_textbox(self, x, y, w, h, paragraphs, size_pt=14, color="1F1F1F",
+                    latin=None, ea=None, name="TextBox", align=None, bullet=True):
+        from common import in_emu
+
+        paras = []
+        for p in paragraphs:
+            text = p.get("text", "")
+            if bullet and p.get("bullet", True) and text:
+                text = ("\u2022 " if p.get("level", 0) == 0 else "\u2013 ") + text
+            paras.append({"runs": [{"text": text, "bold": p.get("bold", False)}],
+                          "level": p.get("level", 0), "bullet": False, "align": align or "l"})
+        self._slide.text_box(paras, size_pt, color, in_emu(x), in_emu(y), in_emu(w), in_emu(h), name=name)
+        return "textbox"
+
+    def add_picture(self, path, x, y, w, h, fit="contain"):
+        from common import in_emu
+
+        res = self._slide.picture(path, in_emu(x), in_emu(y), in_emu(w), in_emu(h), fit=fit)
+        return {"x": round(res["x"] / 914400.0, 3), "y": round(res["y"] / 914400.0, 3),
+                "w": round(res["w"] / 914400.0, 3), "h": round(res["h"] / 914400.0, 3),
+                "scale": round(res["scale"], 4), "fit": fit}
+
+    def remove_phs(self, kind, keep=None):
+        return []
+
+    def set_footer(self, text):
+        return None
+
+    def set_page_number(self, text):
+        return None
+
+    def resize_ph(self, kind, w_in=None, h_in=None):
+        return None
+
+    def set_notes(self, text):
+        self._slide.set_notes(text)
+        return False  # notes are not persisted by pptx_min (documented limit)
+
+
+if __name__ == "__main__":
+    print("pptxlib.py backend:", ensure_pptx())
+    sys.exit(0)
