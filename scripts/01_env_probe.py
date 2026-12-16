@@ -38,6 +38,7 @@ BINS = {
     "pdffonts": ["pdffonts"],
     "tesseract": ["tesseract"],
     "fc-list": ["fc-list"],
+    "fc-match": ["fc-match"],
     "gs": ["gs"],
 }
 bins = {k: which(v) for k, v in BINS.items()}

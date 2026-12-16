@@ -36,12 +36,16 @@ def save_json(path, obj):
 
 
 def run(cmd, timeout=120, cwd=None, env=None):
-    """Run a command; return (exit_code, stdout, stderr). Never raises."""
+    """Run a command; return (exit_code, stdout, stderr). Never raises.
+
+    Captures bytes and decodes UTF-8 with replacement so Windows locales (GBK)
+    cannot break on UTF-8 tool output (pdftotext, fc-list, soffice).
+    """
     try:
-        p = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env
-        )
-        return p.returncode, p.stdout or "", p.stderr or ""
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=cwd, env=env)
+        out = (p.stdout or b"").decode("utf-8", "replace")
+        err = (p.stderr or b"").decode("utf-8", "replace")
+        return p.returncode, out, err
     except FileNotFoundError:
         return 127, "", "command not found: %s" % (cmd[0] if cmd else "")
     except subprocess.TimeoutExpired:

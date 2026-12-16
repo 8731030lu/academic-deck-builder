@@ -1,32 +1,31 @@
 # -*- coding: utf-8 -*-
-"""Phase 6: build the template-conformant deck from deck_spec.json.
+"""Phase 6 (v2): build the template-conformant deck from deck_spec.json.
 
 Usage:
   python3 04_deck_build.py <deck_spec.json> <template.pptx> <out.pptx> <WORKDIR>
-  (template.pptx may be "" or missing -> pptx_min fallback, recorded honestly)
 
-Reads WORKDIR/template_report.json (optional) for theme fonts/colors.
-Writes WORKDIR/build_log.json + WORKDIR/spec_resolved.json.
-
-Guarantees (checked by the verifier):
-  - slides are added via real template layouts (slide->layout->master),
-  - theme fonts/colors are preserved (latin+ea runs on every text run),
-  - images are contain/cover-scaled only (aspect ratio never altered),
-  - text-fit ladder with hard floors (title>=20pt, body>=12pt); overflow is
-    flagged in the log instead of silently shrinking below the floor,
-  - every deviation (missing placeholder/layout/font/figure) is recorded.
+v2 changes (see CHANGE_LOG.md):
+  - text fit uses REAL font metrics via layout_metrics.py (G1),
+  - titles use a 28->24->20pt ladder / up to 3 lines with box-height check (G2),
+  - cover fit uses real crop in pptxlib (G3),
+  - fonts are resolved against installed font files and env_report; missing
+    fonts or non-CJK east-asian fonts are substituted and recorded (G4),
+  - multi-figure grids (1x2 / 2x2) with uniform gap + caption strip,
+  - per-slide body_sizes / title_size overrides (used by 08_repair_loop.py),
+  - build_log schema 2.0 with rule ids and font substitutions.
 """
-import json
-import math
 import os
+import re
 import sys
 
 _THIS = os.path.dirname(os.path.abspath(__file__))
 if _THIS not in sys.path:
     sys.path.insert(0, _THIS)
 
+import layout_metrics  # noqa: E402
+import layout_planner  # noqa: E402
 import pptxlib  # noqa: E402
-from common import cjk_ratio, load_json, save_json  # noqa: E402
+from common import load_json, save_json  # noqa: E402
 
 SPEC_PATH = sys.argv[1]
 TEMPLATE = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -35,42 +34,11 @@ WORKDIR = sys.argv[4] if len(sys.argv) > 4 else "/app/work"
 os.environ.setdefault("WORK_DIR", WORKDIR)
 
 spec = load_json(SPEC_PATH, {})
-meta = spec.get("meta", {})
+meta = spec.get("meta", {}) or {}
 slides_spec = spec.get("slides", []) or []
 if not slides_spec:
     print("DECK_BUILD_FAIL empty spec")
     sys.exit(2)
-
-# ---- font resolution ------------------------------------------------------
-def is_cjk(ch):
-    return "\u2e80" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" or "\uff00" <= ch <= "\uffef"
-
-
-def text_width_em(text):
-    s = 0.0
-    for ch in text:
-        if is_cjk(ch):
-            s += 1.0
-        elif ch.isdigit():
-            s += 0.55
-        elif ch in " .,;:!?()[]{}<>-—_–\"'|/\\":
-            s += 0.30
-        else:
-            s += 0.52
-    return s
-
-
-def est_block_h_in(paragraphs, sizes, box_w_in):
-    total_pt = 0.0
-    for p in paragraphs:
-        lvl = max(0, min(int(p.get("level", 0)), len(sizes) - 1))
-        size = sizes[lvl]
-        em = text_width_em(p.get("text", "")) * (1.05 if p.get("bold") else 1.0)
-        cpl = max(2.0, (box_w_in * 72.0) / size)
-        lines = max(1, int(math.ceil(em / cpl)))
-        total_pt += lines * size * 1.28 + 6.0
-    return total_pt / 72.0
-
 
 # ---- open template / fallback --------------------------------------------
 deck = None
@@ -90,7 +58,6 @@ if deck is None:
     h_in = float((meta.get("slide_size_in") or [13.333, 7.5])[1])
     deck = pptxlib.new_fallback(w_in, h_in)
 
-# remove template sample slides so the deck starts clean at our slide 1
 try:
     removed = deck.clear_slides()
 except Exception as e:
@@ -100,13 +67,55 @@ except Exception as e:
 tpl_report = load_json(os.path.join(WORKDIR, "template_report.json"), {}) if TEMPLATE else {}
 theme_fonts = tpl_report.get("theme_fonts") or deck.theme_fonts or {}
 theme_colors = tpl_report.get("theme_colors") or deck.colors or {}
+env_report = load_json(os.path.join(WORKDIR, "env_report.json"), {}) or {}
 
-FONTS = {
-    "title_latin": meta.get("font_title_latin") or theme_fonts.get("major_latin") or "Calibri",
-    "title_ea": meta.get("font_title_ea") or theme_fonts.get("major_ea") or "Noto Sans CJK SC",
-    "body_latin": meta.get("font_latin") or theme_fonts.get("minor_latin") or "Calibri",
-    "body_ea": meta.get("font_ea") or theme_fonts.get("minor_ea") or "Noto Sans CJK SC",
-}
+# ---- metrics engine + font resolution (G1/G4) ------------------------------
+engine = layout_metrics.MetricsEngine(workdir=WORKDIR, env_report=env_report)
+
+
+def resolve_fonts(meta, theme_fonts, engine):
+    subs = []
+
+    def pick(requested, kind, default_family):
+        req = requested or default_family
+        info = engine.resolve_family(req, kind)
+        if kind == "ea":
+            if not info.get("path"):
+                fb = engine.resolve_family("", "ea")
+                used = fb.get("resolved") or default_family
+                subs.append({"requested": req, "used": used, "kind": kind, "reason": "font_missing"})
+                return used
+            if not info.get("exact"):
+                used = info.get("resolved") or default_family
+                subs.append({"requested": req, "used": used, "kind": kind, "reason": "font_missing"})
+                return used
+            if not info.get("cjk_ok"):
+                fb = engine.resolve_family("", "ea")
+                used = fb.get("resolved") or default_family
+                subs.append({"requested": req, "used": used, "kind": kind, "reason": "no_cjk_coverage"})
+                return used
+            return req
+        # latin
+        if info.get("path") is None or not info.get("exact"):
+            if info.get("path"):
+                used = info.get("resolved") or default_family
+            else:
+                used = (engine.resolve_family("", "latin").get("resolved") or default_family)
+            subs.append({"requested": req, "used": used, "kind": kind, "reason": "font_not_installed"})
+            return used
+        return req
+
+    fonts = {
+        "title_latin": pick(meta.get("font_title_latin") or theme_fonts.get("major_latin"), "latin", "Calibri"),
+        "title_ea": pick(meta.get("font_title_ea") or theme_fonts.get("major_ea"), "ea", "Noto Sans CJK SC"),
+        "body_latin": pick(meta.get("font_latin") or theme_fonts.get("minor_latin"), "latin", "Calibri"),
+        "body_ea": pick(meta.get("font_ea") or theme_fonts.get("minor_ea"), "ea", "Noto Sans CJK SC"),
+    }
+    return fonts, subs
+
+
+env_fonts = env_report.get("fonts", {}) if isinstance(env_report, dict) else {}
+FONTS, FONT_SUBS = resolve_fonts(meta, theme_fonts, engine)
 if FONTS["title_ea"] in (None, ""):
     FONTS["title_ea"] = FONTS["body_ea"]
 if FONTS["body_latin"] in (None, ""):
@@ -121,8 +130,6 @@ COLORS = {
 
 
 def _hex_ok(c):
-    import re
-
     return bool(re.fullmatch(r"[0-9A-Fa-f]{6}", c or ""))
 
 
@@ -134,7 +141,7 @@ SIZES = {
     "title": int(meta.get("title_size", 28)),
     "body": list(meta.get("body_sizes", [18, 16, 14])),
 }
-FLOORS = {"title": 20, "body": [14, 12, 12]}
+FLOORS = {"title": layout_planner.TITLE_FLOOR, "body": list(layout_planner.BODY_FLOORS)}
 
 FOOTER_ON = meta.get("footer_on", True)
 PAGE_NUM_ON = meta.get("page_num_on", True)
@@ -167,7 +174,6 @@ def layout_score(lay, role):
         score = 2
     elif "title" in kinds:
         score = 1
-    # vertical text placeholders are wrong for academic decks: penalize
     if any(p.get("vert") for p in lay.get("placeholders", [])):
         score -= 2
     return score
@@ -184,7 +190,7 @@ def pick_layout(layouts, role, explicit):
                 if role in ("content", "agenda", "closing") and any(
                     p.get("vert") for p in lay.get("placeholders", [])
                 ):
-                    continue  # vertical body layouts are unsuitable; keep looking
+                    continue
                 return lay, "pattern:%s" % pat
     best = None
     best_score = -1
@@ -199,28 +205,33 @@ def pick_layout(layouts, role, explicit):
     return None, "none"
 
 
-# ---- slide regions ----------------------------------------------------------
-def region_for(deck, spec_slide, role, lay):
+def layout_ph_rect(lay, kind):
+    for p in (lay or {}).get("placeholders", []):
+        if p.get("type") == kind and p.get("x") is not None:
+            return (p["x"], p["y"], p["w"], p["h"])
+    return None
+
+
+def region_for(deck, figs, role, lay):
     w, h = deck.w_in, deck.h_in
-    ph_rect = None
-    for p in lay.get("placeholders", []):
-        if p.get("type") == "picture" and p.get("x") is not None:
-            ph_rect = (p["x"], p["y"], p["w"], p["h"])
-            break
-    side = (spec_slide.get("figure") or {}).get("side", "right")
+    ph_rect = layout_ph_rect(lay, "picture")
+    side = (figs[0].get("side", "right") if figs else "right")
     if role == "figure" and ph_rect:
         return "picture_ph", ph_rect
     if role == "figure":
         return "full", (0.7, 1.55, w - 1.4, h - 2.65)
-    if role == "two_col" or (spec_slide.get("figure") and side == "right"):
-        return "right", (0.56 * w, 1.5, 0.44 * w - 0.45, h - 2.3)
-    if spec_slide.get("figure") and side == "bottom":
+    if side == "bottom":
         return "bottom", (0.7, h - 2.55, w - 1.4, 1.85)
-    return "right", (0.56 * w, 1.5, 0.44 * w - 0.45, h - 2.3)
+    if role == "two_col" or side == "right":
+        return "right", (0.56 * w, 1.5, 0.44 * w - 0.45, h - 2.3)
+    if side == "left":
+        return "left", (0.5, 1.5, 0.42 * w, h - 2.3)
+    return "full", (0.7, 1.55, w - 1.4, h - 2.65)
 
 
 # ---- main loop --------------------------------------------------------------
 log = {
+    "schema_version": "2.0",
     "template": TEMPLATE or None,
     "template_parse_error": open_error,
     "template_sample_slides_removed": removed,
@@ -228,6 +239,8 @@ log = {
     "inheritance": deck.inheritance,
     "slide_size_in": [deck.w_in, deck.h_in],
     "fonts": FONTS,
+    "font_substitutions": FONT_SUBS,
+    "metrics_engine": engine.info(),
     "colors": COLORS,
     "sizes": SIZES,
     "floors": FLOORS,
@@ -241,7 +254,11 @@ for idx, ss in enumerate(slides_spec):
     role = ss.get("role", "content")
     title = (ss.get("title") or "").strip()
     bullets = ss.get("bullets") or []
-    figure = ss.get("figure") or {}
+    figs = []
+    if ss.get("figures"):
+        figs = [f for f in ss["figures"] if isinstance(f, dict)]
+    elif ss.get("figure"):
+        figs = [ss["figure"]]
     note = ss.get("note") or ""
     lay, reason = pick_layout(deck.layouts, role, ss.get("layout"))
     lay_idx = lay["idx"] if lay else 0
@@ -252,15 +269,26 @@ for idx, ss in enumerate(slides_spec):
         "layout_reason": reason,
         "master": slide.master_name(),
         "deviations": [],
+        "decisions": {},
         "fit": {},
         "figure": None,
+        "figures": [],
     }
     if open_error:
         rec["deviations"].append("template_unavailable:%s" % open_error)
 
-    # ---- title ----------------------------------------------------------
-    title_size = SIZES["title"]
+    # ---- title (G2: ladder + wrap with box-height check) -----------------
     if title:
+        trect = layout_ph_rect(lay, "title") or (0.5, 0.3, deck.w_in - 1.0, 1.0)
+        tplan = layout_planner.plan_title(engine, title, trect[2], trect[3], FONTS,
+                                          int(ss.get("title_size") or SIZES["title"]))
+        title_size = tplan["size"]
+        rec["title_fit"] = tplan
+        rec["decisions"]["title"] = tplan["rule"]
+        if not tplan["fits"]:
+            rec["deviations"].append("title_overflow_unresolved:size=%d lines=%d" % (title_size, tplan["lines"]))
+        elif title_size != int(ss.get("title_size") or SIZES["title"]):
+            rec["deviations"].append("title_shrunk:%d->%d" % (int(ss.get("title_size") or SIZES["title"]), title_size))
         sh = slide.set_title(title, size_pt=title_size, bold=True, color=COLORS["dk1"],
                              latin=FONTS["title_latin"], ea=FONTS["title_ea"])
         rec["title_ph_used"] = sh is not None
@@ -290,11 +318,10 @@ for idx, ss in enumerate(slides_spec):
                               [{"text": line, "bullet": False}], 14, "595959",
                               FONTS["body_latin"], FONTS["body_ea"], name="AuthorLine")
 
-    # ---- body -------------------------------------------------------------
-    body_sizes = list(SIZES["body"])
-    shrunk_from = None
+    # ---- body (G1: real font metrics) ------------------------------------
     if bullets and role not in ("title", "blank"):
-        sh = slide.set_body(bullets, sizes=body_sizes, color=COLORS["body"],
+        sizes_in = list(ss.get("body_sizes") or SIZES["body"])
+        sh = slide.set_body(bullets, sizes=sizes_in, color=COLORS["body"],
                             latin=FONTS["body_latin"], ea=FONTS["body_ea"])
         rec["body_ph_used"] = sh is not None
         bx, by, bw, bh = 0.55, 1.5, deck.w_in - 1.1, deck.h_in - 2.25
@@ -306,30 +333,29 @@ for idx, ss in enumerate(slides_spec):
                 pass
         else:
             rec["deviations"].append("body_placeholder_missing")
-        if figure and ss.get("figure", {}).get("side", "right") == "right" and role in ("content", "two_col", "figure"):
-            bw = min(bw, 0.52 * deck.w_in - 0.75)
-            if sh is not None and slide.resize_ph("body", w_in=bw) is not None:
-                rec["deviations"].append("body_ph_resized_to_%.2fin_for_figure" % bw)
-        # text fit ladder
-        est = est_block_h_in(bullets, body_sizes, bw)
-        orig = list(body_sizes)
-        guard = 0
-        while est > bh * 0.98 and guard < 6:
-            if all(body_sizes[i] <= FLOORS["body"][i] for i in range(len(body_sizes))):
-                break
-            body_sizes = [max(FLOORS["body"][i], s - 2) for i, s in enumerate(body_sizes)]
-            est = est_block_h_in(bullets, body_sizes, bw)
-            guard += 1
-        if body_sizes != orig:
-            shrunk_from = orig
-            rec["deviations"].append("size_shrunk:%s->%s" % (orig, body_sizes))
+        if figs and figs[0].get("side", "right") == "right" and role in ("content", "two_col", "figure"):
+            target_w = min(bw, 0.52 * deck.w_in - 0.75)
+            if target_w < bw - 0.01:
+                bw = target_w
+                if sh is not None and slide.resize_ph("body", w_in=bw) is not None:
+                    rec["deviations"].append("body_ph_resized_to_%.2fin_for_figure" % bw)
+        bplan = layout_planner.plan_body(engine, bullets, bw, bh, FONTS, sizes_in, FLOORS["body"])
+        body_sizes = bplan["sizes"]
+        rec["decisions"]["body"] = bplan["rule"]
+        if bplan.get("shrunk_from"):
+            rec["deviations"].append("size_shrunk:%s->%s" % (bplan["shrunk_from"], body_sizes))
             if sh is not None:
                 sh = slide.set_body(bullets, sizes=body_sizes, color=COLORS["body"],
                                     latin=FONTS["body_latin"], ea=FONTS["body_ea"])
-        if est > bh * 0.98:
-            rec["deviations"].append("overflow_remains:est=%.2fin>box=%.2fin" % (est, bh))
-        rec["fit"] = {"box_h_in": round(bh, 2), "est_h_in": round(est, 2),
-                      "overflow": est > bh * 0.98, "sizes": body_sizes, "shrunk_from": shrunk_from}
+        if bplan["overflow"]:
+            rec["deviations"].append("overflow_remains:est=%.2fin>box=%.2fin" % (bplan["est_h_in"], bh))
+        rec["fit"] = {
+            "box_h_in": round(bh, 2), "box_w_in": round(bw, 2),
+            "box_xywh_in": [round(bx, 2), round(by, 2), round(bw, 2), round(bh, 2)],
+            "est_h_in": bplan["est_h_in"], "overflow": bplan["overflow"],
+            "sizes": body_sizes, "shrunk_from": bplan.get("shrunk_from"),
+            "rule": bplan["rule"], "paragraphs": bplan["paragraphs"],
+        }
         if sh is None:
             paras = [{"text": b.get("text", ""), "level": b.get("level", 0), "bold": b.get("bold", False)}
                      for b in bullets]
@@ -338,43 +364,57 @@ for idx, ss in enumerate(slides_spec):
     else:
         rec["body_ph_used"] = None
 
-    # ---- figure -------------------------------------------------------------
-    if figure and figure.get("file"):
-        fig_path = figure["file"]
-        fit = figure.get("fit", "contain")
-        if os.path.exists(fig_path):
-            mode, region = region_for(deck, ss, role, lay)
-            x, y, w, h = region
-            res = slide.add_picture(fig_path, x, y, w, h, fit=fit)
-            rec["figure"] = {
-                "ref": figure.get("ref", ""), "file": os.path.basename(fig_path),
-                "src": figure.get("src", ""), "region": mode,
-                "box": [round(x, 2), round(y, 2), round(w, 2), round(h, 2)],
-                "placed": res,
-            }
-            if mode == "picture_ph":
-                rec["picture_ph_used"] = True
-            else:
-                rec["deviations"].append("picture_placeholder_missing")
-            cap = figure.get("caption")
-            if cap:
-                cy = min(y + h + 0.08, deck.h_in - 0.55)
-                slide.add_textbox(x, cy, w, 0.4,
-                                  [{"text": cap, "bullet": False}], 12, "595959",
-                                  FONTS["body_latin"], FONTS["body_ea"], name="FigCaption")
+    # ---- figures: single or multi grid (G3: cover crop) -------------------
+    used_pic_ph = False
+    if figs:
+        mode, region = region_for(deck, figs, role, lay)
+        n = len(figs)
+        if mode == "picture_ph" and n == 1:
+            cells = [(region[0], region[1], region[2], region[3])]
+            cap_positions = [(region[0], min(region[1] + region[3] + 0.02, deck.h_in - 0.5), region[2], 0.32)]
         else:
-            rec["deviations"].append("figure_missing:%s" % os.path.basename(fig_path))
-            mode, region = region_for(deck, ss, role, lay)
-            x, y, w, h = region
-            slide.add_textbox(x, y, w, h,
-                              [{"text": "[图缺失: %s - %s]" % (figure.get("ref", "?"), figure.get("src", "?")),
-                                "bullet": False}], 14, "808080",
-                              FONTS["body_latin"], FONTS["body_ea"], name="FigMissing")
-            rec["figure"] = {"ref": figure.get("ref"), "file": figure.get("file"),
-                             "status": "missing", "src": figure.get("src")}
+            cells = layout_planner.grid_cells(region, n)
+            cap_positions = [(c[0], c[1] + c[3] + 0.02, c[2], 0.30) for c in cells]
+        if n > 1:
+            rec["decisions"]["figures"] = "R-FIG-GRID"
+        else:
+            rec["decisions"]["figures"] = "R-FIG-COVER" if figs[0].get("fit") == "cover" else "R-FIG-CONTAIN"
+        if mode == "picture_ph" and n == 1:
+            rec["picture_ph_used"] = True
+            used_pic_ph = True
+        else:
+            rec["deviations"].append("picture_placeholder_missing")
+        for i, fig in enumerate(figs):
+            cell = cells[i]
+            cx, cy, cw, ch = cell
+            fig_path = fig.get("file")
+            entry = {"ref": fig.get("ref", ""), "file": os.path.basename(fig_path) if fig_path else None,
+                     "src": fig.get("src", ""), "caption": fig.get("caption", ""),
+                     "cell": [round(cx, 2), round(cy, 2), round(cw, 2), round(ch, 2)]}
+            if fig_path and os.path.exists(fig_path):
+                fit = fig.get("fit", "contain")
+                res = slide.add_picture(fig_path, cx, cy, cw, ch, fit=fit)
+                entry["placed"] = res
+                if res.get("cover_unsupported"):
+                    rec["deviations"].append("cover_not_supported_fallback_contain")
+                cap = fig.get("caption")
+                if cap:
+                    cpx, cpy, cpw, cph = cap_positions[i]
+                    slide.add_textbox(cpx, cpy, cpw, cph,
+                                      [{"text": cap, "bullet": False}], 11, "595959",
+                                      FONTS["body_latin"], FONTS["body_ea"], name="FigCaption")
+            else:
+                rec["deviations"].append("figure_missing:%s" % os.path.basename(fig_path or "?"))
+                slide.add_textbox(cx, cy, cw, ch,
+                                  [{"text": "[图缺失: %s - %s]" % (fig.get("ref", "?"), fig.get("src", "?")),
+                                    "bullet": False}], 14, "808080",
+                                  FONTS["body_latin"], FONTS["body_ea"], name="FigMissing")
+                entry["status"] = "missing"
+            rec["figures"].append(entry)
+        rec["figure"] = rec["figures"][0] if rec["figures"] else None
+        rec["figure_region"] = mode
 
     # ---- remove unused placeholders (kill prompt text) ---------------------
-    used_pic_ph = rec.get("picture_ph_used")
     slide.remove_phs("body", keep=sh if rec.get("body_ph_used") else None)
     if not used_pic_ph:
         slide.remove_phs("picture")
@@ -385,6 +425,9 @@ for idx, ss in enumerate(slides_spec):
     # ---- footer + page number (template placeholders first) -----------------
     if FOOTER_ON and role not in ("title",):
         srcs = [b.get("src") for b in bullets if b.get("src")]
+        for f in figs:
+            if f.get("src"):
+                srcs.append(f["src"])
         if ss.get("title_src"):
             srcs.append(ss["title_src"])
         footer = ss.get("footer") or ("来源: " + "; ".join(dict.fromkeys(srcs)) if srcs else "")
@@ -411,12 +454,17 @@ for idx, ss in enumerate(slides_spec):
     log["slides"].append(rec)
     spec_resolved["slides"].append({
         "id": sid, "role": role, "layout": rec["layout"]["name"],
-        "title": title, "figure": rec["figure"],
+        "title": title, "figure": rec["figure"], "figures": rec["figures"],
         "deviations": rec["deviations"],
     })
 
 # ---- save + verify ------------------------------------------------------------
 deck.save(OUT_PPTX)
+if hasattr(pptxlib, "normalize_zip"):
+    try:
+        pptxlib.normalize_zip(OUT_PPTX)
+    except Exception:
+        pass
 log["out_pptx"] = OUT_PPTX
 log["slide_count"] = len(log["slides"])
 save_json(os.path.join(WORKDIR, "build_log.json"), log)
@@ -425,10 +473,12 @@ save_json(os.path.join(WORKDIR, "spec_resolved.json"), spec_resolved)
 n_dev = sum(len(s["deviations"]) for s in log["slides"])
 n_overflow = sum(1 for s in log["slides"] if s["fit"].get("overflow"))
 print("DECK_BUILD_OK %s" % OUT_PPTX)
-print("  slides=%d backend=%s inheritance=%s deviations=%d overflows=%d" % (
-    log["slide_count"], deck.backend, deck.inheritance, n_dev, n_overflow))
+print("  slides=%d backend=%s inheritance=%s deviations=%d overflows=%d font_subs=%d" % (
+    log["slide_count"], deck.backend, deck.inheritance, n_dev, n_overflow, len(FONT_SUBS)))
+for sub in FONT_SUBS:
+    print("  FONT_SUB: %s -> %s (%s, %s)" % (sub["requested"], sub["used"], sub["kind"], sub["reason"]))
 if open_error:
     print("  WARN template not applied: %s" % open_error)
 if n_overflow:
-    print("  WARN overflow pages: fix by splitting/trimming bullets, then rebuild")
+    print("  WARN overflow pages: run 08_repair_loop.py (split) or trim bullets")
 sys.exit(0)

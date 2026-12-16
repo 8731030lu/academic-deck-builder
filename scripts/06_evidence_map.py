@@ -38,6 +38,10 @@ spec = load_json(SPEC, {})
 blog = load_json(BUILD_LOG, {})
 rrep = load_json(RENDER, {})
 prep = load_json(PDF_REPORT, {}) if PDF_REPORT else {}
+cons = load_json(os.path.join(os.path.dirname(os.path.abspath(RENDER)), "consistency_report.json"), None) \
+    or load_json(os.path.join(os.environ.get("WORK_DIR", "/app/work"), "consistency_report.json"), None) \
+    or load_json(os.path.join(os.path.dirname(os.path.abspath(BUILD_LOG)), "consistency_report.json"), None) \
+    or {}
 
 paper_text = prep.get("full_text", "")
 paper_text_norm = norm_number(paper_text)
@@ -79,7 +83,9 @@ for s in spec.get("slides", []):
         if p.get("page") == s.get("id"):
             rr = p
             break
-    entry["render"] = {"png": rr.get("png") if rr else None, "ok": bool(rr and rr.get("ok"))}
+    entry["render"] = {"png": rr.get("png") if rr else None, "ok": bool(rr and rr.get("ok")),
+                       "token_coverage": (rr or {}).get("token_coverage"),
+                       "violations": (rr or {}).get("violations", 0)}
 
     # check A: claim + src on every non-cover slide
     if s.get("role") != "title":
@@ -88,13 +94,18 @@ for s in spec.get("slides", []):
             issues.append("slide %d: no source locator" % s.get("id"))
         if not [c for c in claims if c["src"]]:
             issues.append("slide %d: no sourced claim" % s.get("id"))
-    # check B: figure refs in text exist in inventory
+    # check B: figure refs in text exist in inventory; and every placed figure is cited
     for c in claims:
         for m in re.finditer(r"Fig(?:ure)?\.?\s*(\d+)|图\s*(\d+)", c["text"]):
             refn = m.group(1) or m.group(2)
             key = "Fig. %s" % refn
             if fig_refs_known and key not in fig_refs_known and not any(key in f for f in fig_refs_known):
                 issues.append("slide %d: text mentions %s but mainline figure inventory lacks it" % (s.get("id"), key))
+    if fig and fig.get("ref"):
+        num = re.sub(r"\D", "", fig["ref"])
+        hay = " ".join([s.get("title") or "", fig.get("caption") or ""] + [b.get("text", "") for b in s.get("bullets") or []])
+        if num and not re.search(r"(Fig(?:ure)?\.?\s*%s)|(图\s*%s)" % (num, num), hay):
+            issues.append("slide %d: figure %s is placed but not cited in title/caption/bullets" % (s.get("id"), fig["ref"]))
     # check C: numbers in claims appear in paper text
     unmatched = []
     for c in claims:
@@ -116,16 +127,25 @@ for s in spec.get("slides", []):
     slides_out.append(entry)
 
 roles = [s.get("role") for s in spec.get("slides", [])]
+for v in rrep.get("violations", []) or []:
+    issues.append("render violation p%s %s: %s" % (v.get("page"), v.get("type"), v.get("detail", "")[:120]))
+if cons:
+    for c in (cons.get("checks") or []):
+        if not c.get("passed"):
+            issues.append("consistency lint FAIL %s: %s" % (c.get("id"), (c.get("failures") or [])[:3]))
+    for sub in blog.get("font_substitutions", []) or []:
+        pass
 coverage = {
     "mainline": bool(mainline.get("question") or mainline.get("methods")),
     "page_structure": sorted(set(roles)),
     "figure_refs": any(e.get("figure") and e["figure"].get("ref") for e in slides_out),
     "talk_logic": all((s.get("note") or "").strip() or s.get("role") == "title" for s in spec.get("slides", [])),
     "template_constraints": bool(blog.get("inheritance") is not None),
-    "export_render": rrep.get("status") == "rendered",
+    "export_render": (rrep.get("status") == "rendered") and not (rrep.get("violations") or []),
 }
 
 out = {
+    "schema_version": "2.0",
     "case_id": mainline.get("case_id") or spec.get("meta", {}).get("case_id"),
     "deck": {
         "template": blog.get("template"),
@@ -134,10 +154,13 @@ out = {
         "slide_size_in": blog.get("slide_size_in"),
         "slide_count": len(slides_out),
         "fonts": blog.get("fonts"),
+        "font_substitutions": blog.get("font_substitutions", []),
         "template_parse_error": blog.get("template_parse_error"),
     },
     "coverage": coverage,
     "slides": slides_out,
+    "render_violations": rrep.get("violations", []),
+    "consistency": (cons or {}).get("summary"),
     "checks": {"issues": issues, "passed": [k for k, v in coverage.items() if v]},
     "sources": {
         "mainline": MAINLINE, "deck_spec": SPEC, "build_log": BUILD_LOG,

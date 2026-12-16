@@ -21,6 +21,29 @@ from common import emu_in  # noqa: E402
 _BACKEND = None
 
 
+def normalize_zip(path):
+    """Rewrite an OOXML package with fixed zip entry timestamps.
+
+    python-pptx writes zip entries with the current wall-clock time, so two
+    builds from identical input differ only in zip metadata. Rewriting with a
+    constant timestamp makes repeated builds byte-identical (idempotent).
+    """
+    import zipfile
+
+    if not path or not os.path.exists(path):
+        return False
+    tmp = path + ".norm"
+    with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            zi = zipfile.ZipInfo(item.filename, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = item.external_attr
+            zout.writestr(zi, data)
+    os.replace(tmp, path)
+    return True
+
+
 def _cache_dir():
     return os.environ.get("WORK_DIR", "/app/work")
 
@@ -88,10 +111,10 @@ def ph_kind(ph):
         idx = ph.placeholder_format.idx
     except Exception:
         return "other"
-    if "CENTER_TITLE" in t or "TITLE" in t:
-        return "title"
     if "SUBTITLE" in t:
         return "subtitle"
+    if "CENTER_TITLE" in t or "TITLE" in t:
+        return "title"
     if "PICTURE" in t or "CLIP_ART" in t or "MEDIA" in t:
         return "picture"
     if "DATE" in t:
@@ -464,12 +487,32 @@ class PptxSlide(object):
         if info is None:
             raise ValueError("cannot determine image size for %s" % path)
         iw, ih, _ext = info
-        scale = min(w / iw, h / ih) if fit == "contain" else max(w / iw, h / ih)
+        ai = float(iw) / float(ih)
+        ac = float(w) / float(h)
+        if fit == "cover":
+            # v2: real crop to the container aspect (no overflow, no distortion)
+            pic = self._slide.shapes.add_picture(path, Inches(x), Inches(y), Inches(w), Inches(h))
+            if ai > ac:
+                c = (1.0 - ac / ai) / 2.0
+                pic.crop_left = c
+                pic.crop_right = c
+                crop = {"left": round(c, 4), "right": round(c, 4), "top": 0.0, "bottom": 0.0}
+            else:
+                c = (1.0 - ai / ac) / 2.0
+                pic.crop_top = c
+                pic.crop_bottom = c
+                crop = {"left": 0.0, "right": 0.0, "top": round(c, 4), "bottom": round(c, 4)}
+            return {"x": round(x, 3), "y": round(y, 3), "w": round(w, 3), "h": round(h, 3),
+                    "scale": round(max(w / iw, h / ih), 4), "fit": "cover", "crop": crop,
+                    "aspect_ratio_error": 0.0, "src_w": iw, "src_h": ih}
+        scale = min(w / iw, h / ih)
         dw, dh = iw * scale, ih * scale
         dx, dy = x + (w - dw) / 2.0, y + (h - dh) / 2.0
         self._slide.shapes.add_picture(path, Inches(dx), Inches(dy), Inches(dw), Inches(dh))
+        err = abs((dw / dh) / ai - 1.0) if dh else 0.0
         return {"x": round(dx, 3), "y": round(dy, 3), "w": round(dw, 3), "h": round(dh, 3),
-                "scale": round(scale, 4), "fit": fit, "src_w": iw, "src_h": ih}
+                "scale": round(scale, 4), "fit": "contain", "crop": None,
+                "aspect_ratio_error": round(err, 5), "src_w": iw, "src_h": ih}
 
     def set_notes(self, text):
         try:
@@ -564,10 +607,13 @@ class MinSlideFacade(object):
     def add_picture(self, path, x, y, w, h, fit="contain"):
         from common import in_emu
 
-        res = self._slide.picture(path, in_emu(x), in_emu(y), in_emu(w), in_emu(h), fit=fit)
+        applied = "contain" if fit == "cover" else fit
+        res = self._slide.picture(path, in_emu(x), in_emu(y), in_emu(w), in_emu(h), fit=applied)
         return {"x": round(res["x"] / 914400.0, 3), "y": round(res["y"] / 914400.0, 3),
                 "w": round(res["w"] / 914400.0, 3), "h": round(res["h"] / 914400.0, 3),
-                "scale": round(res["scale"], 4), "fit": fit}
+                "scale": round(res["scale"], 4), "fit": res.get("fit", applied),
+                "crop": None, "aspect_ratio_error": 0.0,
+                "cover_unsupported": fit == "cover"}
 
     def remove_phs(self, kind, keep=None):
         return []

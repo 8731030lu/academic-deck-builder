@@ -1,4 +1,4 @@
-# SUBMISSION.md — 学术 PPT 模板与格式适配 Skill（academic-deck-builder）
+# SUBMISSION.md — 学术 PPT 模板与格式适配 Skill（academic-deck-builder v2.0）
 
 ## 好任务：解决什么真实问题，为什么值得做
 
@@ -9,47 +9,87 @@
 
 本作品把该任务定义为**可验证的工程问题**，只承诺三件可复核的事：指定模板被真实套用
 （母版→版式→占位符继承关系可查）；页内文字、数字、图号与源论文一致（逐页证据映射）；
-整册版式与导出结果可由他人按记录复跑、逐页核对。值得做，是因为它把"学术 PPT"从主观排版
-作业变成可检查、可复用、可持续改进的流程。
+**整册版式与导出结果可被实测、修复与复跑**（真实字体度量 → 构建 → PDF bbox/token 实测 →
+有界修复循环 → 全册一致性 lint，全部落盘）。值得做，是因为它把"学术 PPT"从主观排版作业
+变成可检查、可复用、可度量的工程流程。
 
 ## 好作品：Skill 怎么用，关键流程、输入输出与适用条件
 
-**适用条件**：给定研究材料（论文 PDF、图表、可选旧 deck）与一个带母版/版式的 PPT 模板
-（组织方固定案例即此形态）；语言中英均可；目标听众与时长/页数可在 case.json 给定。
+**适用条件**：给定研究材料（论文 PDF、图表、可选旧 deck）与一个带母版/版式的 PPT 模板；
+语言中英均可；目标听众与时长/页数可在 case.json 给定。
 
-**关键流程**（8 个阶段，重活全部在脚本内）：
-1. 环境探测（01）：确认 python-pptx/soffice/pdftotext/字体，决定后端与渲染路径；
+**关键流程**（14 个 Python 文件：9 个编号阶段脚本 + 2 个度量/规划脚本 + 3 个共享模块；重活全部在脚本内，Agent 只写两份 JSON + 读报告决策）：
+1. 环境探测（01）：python-pptx/PIL/pypdf/fitz、soffice/pdftotext/pdftoppm/pdffonts/fc-match、字体清单；
 2. 论文盘点（02）：逐页文本 + 图表清单（页/bbox）+ 页 PNG 预览；
-3. 主线提取：Agent 写 mainline.json（问题/方法/结果/局限，每条带页码定位）；
+3. 主线提取：Agent 写 `mainline.json`（问题/方法/结果/局限，每条带页码定位）；
 4. 模板盘点（03）：版式/占位符/主题字体/主题色清单；
-5. 页面设计：Agent 写 deck_spec.json（页级主张、图引用、讲稿备注、来源页脚）；
+5. 页面设计：Agent 写 `deck_spec.json`（页级主张、`figure`/`figures[]` 图引用、讲稿备注、来源页脚）；
    旧 deck 适配走 04b（内容原样搬运→版式重映射）；
-6. 构建（04）：真实版式添加、占位符填充、字号阶梯 + 溢出检测、图片等比适配、
-   中英文字体双 run、主题色、页脚/页码统一；全部决策写入 build_log；
-7. 渲染复核（05）：soffice→PDF→逐页 PNG，页数/字体替换/空页检查 + Agent 逐页目检；
-8. 证据映射（06）：逐页 claim+src+图+备注+渲染状态，数字与论文全文交叉比对；
-   最终产出 result.json（case_id + output_contract 字段 + status/uncertainty/change_log）。
+6. **真实字体度量与版式计划**（`layout_metrics.py` + `layout_planner.py`）：字体文件索引 + fc-match
+   定位，Pillow/FreeType 实测 advance width 计算换行与块高；标题 28→24→20pt 阶梯、正文
+   [18,16,14]→地板 [14,12,12] 规则化缩字，带规则号与预测值；
+7. 构建（04）：真实版式添加、占位符填充、标题/正文按实测缩字、**cover 真裁切**（crop_left/right/
+   top/bottom）、多图 1×2 / 2×2 grid、中英双字体 run、主题色、页脚/页码统一；
+   `build_log.json` schema 2.0 记录 `title_fit`/`fit`（含 `box_xywh_in`）/`figures[]`/`decisions`/
+   `font_substitutions`/`deviations`；
+8. **渲染实测**（05）：soffice（或 `--pdf`/`RENDER_HOOK`）→ PDF → 逐页 PNG；`pdftotext -bbox`
+   提取文本 bbox 检测越界/安全区；逐页 token 覆盖率（≥0.98）；`body_box_overflow` 检测正文墨迹
+   超出版心占位符框；图片 bbox（PyMuPDF 可用时）；notes 回读；预测-实测高度偏差；`violations[]`；
+9. **自动修复循环**（08）：读 `violations[]` + `fit.overflow`，按状态机 R1 缩字（未触底）→
+   R3 拆页（触底，保序、次页标题加「（续）」），最多 2 轮（共 3 次构建+渲染），输出
+   `repair_log.json`；不可修复或渲染不可用时如实标 `unresolved`/`render_unavailable`；
+10. **全册一致性 lint**（07）：12 项检查（继承链、页数一致、标题位置、页脚/页码存在与位置、
+    字号地板、run 的 latin+ea、空占位符、图片比例、WCAG 对比度、notes），报告
+    `consistency_report.json`；
+11. 证据映射（06）：逐页 claim+src+图+备注+渲染覆盖率，图号双向一致、数字与论文全文交叉比对，
+    并入 render violations 与 lint failures；最终产出 `result.json`（case_id + output_contract
+    全部字段 + status/uncertainty/change_log）。
 
-**输入**：/input/case.json（含约束与 output_contract）、/input/task.md、论文 PDF、模板 PPTX、
-图目录、（可选）旧 deck。**输出**：/app/output/deck.pptx（可编辑）、deck.pdf、逐页 PNG、
-evidence_map.json、render_report.json、build_log.json、mainline.json、result.json、CHANGE_LOG.md。
+**输入**：/input/case.json、/input/task.md、论文 PDF、模板 PPTX、图目录、（可选）旧 deck。
+**输出**：/app/output/deck.pptx（可编辑）、deck.pdf、逐页 PNG、evidence_map.json、
+render_report.json、build_log.json、consistency_report.json、repair_log.json（如有修复）、
+metrics_report.json、layout_plan.json、mainline.json、result.json、CHANGE_LOG.md。
 
 **异常处理**：模板缺失→标准版式兜底并降级标注；版式/占位符缺失→打分降级+自建容器+删除残留
-占位符；溢出→缩字至地板后拆页；字体缺失→按清单回退并记录替换；缺图→占位框+missing 标记；
-导出失败→重试一次后如实降级，不伪造预览。全部处置写入 deviations/change_log。
+占位符；标题过长→阶梯缩字并记录；正文溢出→缩字至地板后由 08 拆页；字体缺失/无 CJK 覆盖→
+按字体索引+fc-match 回退并写入 `font_substitutions`；缺图→占位框+missing 标记；无渲染器→
+`render_unavailable` 且不伪造预览；修复未收敛→partial + uncertainty 列明页码。
 
-**可复用资源**：scripts/ 十个脚本（stdlib + python-pptx 可选依赖）、METHOD.md 规则细则、
-EXAMPLE.md 调用示例、SKILL.md 执行流程。修改规则即改脚本，文本资源 <2MB、无二进制。
+**可复用资源**：`scripts/` 14 个 Python 文件（python 标准库 + python-pptx/Pillow/pypdf 可选增强，
+缺失时自动降级并记录）、`METHOD.md` 规则与公式、`EXAMPLE.md` 调用示例、`SKILL.md` 执行流程、
+`BENCHMARK.md` 本地增益对照。全部为文本资源，无二进制、单文件 <500KB、总量 <2MB。
 
-## 好效果：对比与增益
+## 好效果：对比与增益（本地合成基准，非官方结果）
 
-- 相对"基础 Agent 常见做法"（整段粘贴、默认模板、无渲染复核）：
-  - 质量：真实继承（逐页可查 layout→master）、数字/图号与论文交叉校验（06 脚本自动比对）、
-    渲染 PDF/PNG 与 pptx 一致性记录；
-  - 效率：单册全流程 ≤8 次模型请求（脚本承担排版/适配/校验），批量返工集中在明确的
-    overflow/deviations 清单上，逐条可定位；
-  - 可靠性：确定性强（无随机参数）、可重复运行、失败路径显式（*_FAIL + 处置表）。
-- 验证方式：平台以三个固定案例、基础 Agent 与 Skill Agent 同输入对照、白板固定；
-  本作品以 build_log/evidence_map/render_report 的逐页记录支撑公平对照。
-- 已知边界：文本溢出估计为经验公式（±15%），以渲染目检兜底；python-pptx 完全不可用时
-  pptx_min 兜底无模板继承（如实降级）；无 soffice 时不伪造预览。
+同一 7 页组合案例（长标题 + 16:9 宽图 cover + 四图网格 + 3 条超长 bullet），同一模板、同一
+PowerPoint COM 渲染夹具、同一 v2 实测器（`BENCHMARK.md`，`bohrium/local-test/bench/`）：
+
+| 指标 | B0 朴素基线 | B1 v1 Skill | B2 v2 Skill |
+|-|-|-|-|
+| 页面尺寸/模板继承 | 4:3 默认模板（不达标） | 16:9，真实版式 | 16:9，真实版式 |
+| 图片数（含四图网格） | 2 | 1（多图丢失） | 5 |
+| 图片拉伸失真 | 2 | 0 | 0 |
+| cover 真裁切图片 | 0 | 0 | 2 |
+| 标题溢出页 | 1 | 1 | 0 |
+| 渲染 violations | 3（出页/文本缺失） | 0（但日志 overflow=true，文本底 540.6pt 触页边） | 0（修复后） |
+| 最低 token 覆盖率 | 0.569 | 0.981 | 1.000 |
+| 全册 lint 通过 | 6/12 | 11/12（空占位符残留） | 12/12 |
+| 自动修复轮次 | 0 | 0 | 2（3 轮构建校验，最终 9 页） |
+| 全流程脚本+渲染耗时 | ~11.6s | ~12.7s | 53.6s（含 3 次渲染） |
+
+- 相对 v1（平台得分 69.67/100，outcome=partial）：v2 补齐了 v1 的 6 个代码级缺口——真实字体
+  度量（G1）、标题适配（G2）、cover 真裁切与多图网格（G3）、env_report 字体回退接通（G4）、
+  PDF bbox/token 实测（G5）、全册 lint 与对比度（G6）；主案例预测-实测行跨度误差 0.1%。
+- 效率：脚本化阶段单次运行即可给出可执行决策清单（缩字页、溢出页、越界页、字体替换、lint
+  失败项）；SKILL 自约束单案例模型请求 ≤12 次（本地脚本化基准不调用模型，未实测 LLM 请求数，
+  仅实测脚本耗时）。
+- 可靠性：确定性输出、幂等可复跑（同路径重复构建 deck.pptx 与 build_log.json 字节一致；
+  zip 时间戳已归一化）；无 soffice 时诚实降级（exit 2 + render_unavailable）；
+  修复最多 2 轮，未收敛保留产物并标 partial，绝不静默通过。
+- 验证：本地 8 页合成主案例 + 9 项对抗用例（A7–A16，`test_report.json` 9/9）全部通过；
+  平台官方评分仍以 v1 的 69.67 为基线，v2 尚未提交（待用户确认）。
+
+- 已知边界：字体度量依赖本机字体文件，容器字体不同则回退并记录，误差阈值放宽到 15%；
+  行高模型按标准 Office 母版校准（1.20×字号，段前 20% 行高 + 段后 6pt），自定义母版间距未解析，
+  由实测与修复循环兜底；修复循环实现 R1/R3，R2 换布局在规划期选择；图片越界检查需 PyMuPDF，
+  缺失时跳过并记录；pptx_min 兜底无备注/继承且 cover 退化为 contain（如实记录）。
