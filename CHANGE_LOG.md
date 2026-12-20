@@ -1,6 +1,6 @@
 # CHANGE_LOG.md — 版本记录
 
-## v3.0.0（针对 72 分反馈的 P0 补强：一键收尾 + 页级证据 + 硬约束 + 模板背景色；未提交）
+## v3.0.0（P0 补强 + P1 图抽取回退/字体探针 + P2 仓库生态；已提交 attempt 172242）
 
 新增脚本：
 - `09_finalize.py`：一键收尾编排器。参数 `<case.json> <deck_spec.json> <template.pptx> <OUTDIR> <WORKDIR>

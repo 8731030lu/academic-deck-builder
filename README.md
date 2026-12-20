@@ -100,4 +100,5 @@ python3 $S/09_finalize.py /input/case.json /app/work/deck_spec.json /input/tpl.p
   PowerPoint COM；详见 `tests/README.md`）；`python tests/benchmark.py` 复现 B0 朴素 vs
   当前 Skill 的合成对照（输出 `tests/_bench/bench_summary.json`）。
 - v2 测试 A7–A16 9/9（历史记录），B0/B1/B2 本地对照见 `BENCHMARK.md`。
-- 平台官方评分：v1 69.67/100（partial）；v2 72.0/100（partial）；v3 未提交。
+- 平台官方评分：v1 69.67/100（partial）；v2 72.0/100（partial）；v3 已提交 attempt 172242
+  （2026-12-20，queued，配额 used=3/5）。
