@@ -45,6 +45,7 @@ def _opt(name, default=None):
 
 PDF_ARG = _opt("--pdf")
 WORKDIR = _opt("--workdir") or os.environ.get("WORK_DIR", "/app/work")
+NO_PREVIEWS = "--no-previews" in args
 os.makedirs(OUTDIR, exist_ok=True)
 
 # margins in points (page-size relative checks)
@@ -116,7 +117,14 @@ if PDF_ARG and os.path.exists(PDF_ARG):
     if os.path.abspath(PDF_ARG) != os.path.abspath(pdf_path):
         shutil.copyfile(PDF_ARG, pdf_path)
     report["status"] = "rendered"
-    report["render_engine"] = "external_pdf"
+    prev = load_json(os.path.join(OUTDIR, "render_report.json"), {}) or {}
+    prev_engine = prev.get("render_engine")
+    if (prev_engine and prev_engine != "external_pdf"
+            and os.path.abspath(prev.get("pdf") or "") == os.path.abspath(pdf_path)):
+        report["render_engine"] = prev_engine  # keep the real renderer across --pdf refreshes
+        report["pdf_reused_from_report"] = True
+    else:
+        report["render_engine"] = "external_pdf"
     report["pdf"] = pdf_path
 else:
     soffice = which(["soffice", "libreoffice"])
@@ -210,7 +218,7 @@ def parse_bbox_xml(xml_text):
 
 if report["pdf"]:
     pdftoppm = which(["pdftoppm"])
-    if pdftoppm:
+    if pdftoppm and not NO_PREVIEWS:
         pages_dir = os.path.join(OUTDIR, "pages")
         os.makedirs(pages_dir, exist_ok=True)
         for f in list(os.listdir(pages_dir)):
@@ -455,7 +463,7 @@ if report["pdf"]:
             if len(out.strip()) < 40:
                 report["issues"].append("rendered PDF contains almost no text")
 else:
-    if report["previews_dir"] is None and slide_count:
+    if report["previews_dir"] is None and slide_count and not NO_PREVIEWS:
         report["issues"].append("no previews because PDF render failed/unavailable")
 
 save_json(os.path.join(OUTDIR, "render_report.json"), report)

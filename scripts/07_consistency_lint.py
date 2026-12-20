@@ -14,7 +14,8 @@ Checks (T8):
   no_empty_placeholders  no leftover empty placeholder shapes (would show prompt text)
   picture_aspect         displayed aspect ratio (crop-aware) equals source within 1%;
                          short side >= 2.0in (warning if smaller)
-  contrast               WCAG 2.1 contrast vs white: >=4.5 normal, >=3.0 large text
+  contrast               WCAG 2.1 contrast vs the deck background (master solid/
+                         theme background; white fallback): >=4.5 normal, >=3.0 large
   notes_present          content slides carry speaker notes
 Writes WORKDIR/consistency_report.json; exit 0 always (report has pass/fail).
 """
@@ -27,7 +28,7 @@ _THIS = os.path.dirname(os.path.abspath(__file__))
 if _THIS not in sys.path:
     sys.path.insert(0, _THIS)
 
-from common import load_json, save_json  # noqa: E402
+from common import load_json, save_json, read_theme_and_bg, hex_to_rgb, rgb_to_hex  # noqa: E402
 
 
 def _safe(s):
@@ -45,6 +46,15 @@ os.environ.setdefault("WORK_DIR", WORKDIR)
 
 blog = load_json(os.path.join(WORKDIR, "build_log.json"), {}) or {}
 checks = []
+
+# deck background (master solid/theme bg; white fallback) for WCAG contrast
+_bg_info = read_theme_and_bg(DECK) if os.path.exists(DECK) else {
+    "background_rgb": (255, 255, 255), "background_source": "default"}
+BG_RGB = _bg_info.get("background_rgb") or (255, 255, 255)
+if _bg_info.get("background_source") == "default" and isinstance(blog.get("colors"), dict):
+    _b = hex_to_rgb(blog["colors"].get("background"))
+    if _b:
+        BG_RGB = _b
 
 
 def add_check(cid, name, failures, details=None, passed=None):
@@ -66,7 +76,9 @@ def _rel_lum(rgb):
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
 
 
-def _contrast(rgb, bg=(255, 255, 255)):
+def _contrast(rgb, bg=None):
+    if bg is None:
+        bg = BG_RGB
     l1 = _rel_lum(rgb)
     l2 = _rel_lum(bg)
     hi, lo = max(l1, l2), min(l1, l2)
@@ -251,7 +263,9 @@ add_check("font_size_floors", "font size floors (title>=20, all>=8)", size_fails
 add_check("runs_have_ea_latin", "every run sets latin+ea typefaces", run_fails)
 add_check("picture_aspect", "picture aspect ratio preserved (crop-aware, err<=1%)", img_fails,
           {"warnings": img_warns[:20]})
-add_check("contrast", "WCAG contrast vs white (>=4.5 normal, >=3.0 large)", contrast_fails)
+add_check("contrast", "WCAG contrast vs deck background (>=4.5 normal, >=3.0 large)", contrast_fails,
+          {"background": "#" + (rgb_to_hex(BG_RGB) or "FFFFFF"),
+           "background_source": _bg_info.get("background_source")})
 add_check("footer_presence", "every non-title slide has source footer", no_footer)
 add_check("footer_presence_pagenum", "every non-title slide has page number", no_pagenum)
 add_check("notes_present", "content slides carry speaker notes", notes_fails)

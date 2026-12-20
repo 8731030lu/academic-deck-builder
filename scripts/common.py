@@ -113,6 +113,110 @@ def norm_number(s):
     return s.replace(",", "").replace(" ", "").replace("\u00a0", "")
 
 
+# ---- color / theme helpers (used by 04 build and 07 lint) ------------------
+
+def hex_to_rgb(h):
+    h = (h or "").strip().lstrip("#")
+    if len(h) != 6:
+        return None
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except Exception:
+        return None
+
+
+def rgb_to_hex(rgb):
+    if not rgb:
+        return None
+    return "%02X%02X%02X" % (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+
+
+def rel_luminance(rgb):
+    """WCAG 2.1 relative luminance of an sRGB triple (0-255)."""
+    def _lin(c):
+        c = max(0.0, min(255.0, float(c))) / 255.0
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def contrast_ratio(rgb1, rgb2):
+    l1, l2 = rel_luminance(rgb1), rel_luminance(rgb2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _first_color(el, scheme):
+    """Extract the first srgbClr/schemeClr inside an XML subtree."""
+    for ch in el.iter():
+        tag = ch.tag.split("}")[-1]
+        if tag == "srgbClr":
+            rgb = hex_to_rgb(ch.attrib.get("val"))
+            if rgb:
+                return rgb
+        elif tag == "schemeClr":
+            v = ch.attrib.get("val", "")
+            alias = {"tx1": "dk1", "bg1": "lt1", "tx2": "dk2", "bg2": "lt2"}.get(v, v)
+            if alias in scheme:
+                rgb = hex_to_rgb(scheme[alias])
+                if rgb:
+                    return rgb
+    return None
+
+
+def read_theme_and_bg(pptx_path):
+    """Read theme color scheme + master background from a PPTX package.
+
+    Returns {"scheme": {dk1: hex,...}, "background_rgb": (r,g,b),
+             "background_source": "master"|"default", "background_hex": hex}.
+    Master-level solid/scheme backgrounds are resolved; picture/gradient
+    backgrounds fall back to white with source "default" (07 lint records it).
+    """
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    scheme = {}
+    bg = None
+    source = "default"
+    try:
+        with zipfile.ZipFile(pptx_path) as z:
+            names = z.namelist()
+            theme = next((n for n in names if n.startswith("ppt/theme/theme") and n.endswith(".xml")), None)
+            if theme:
+                root = ET.fromstring(z.read(theme))
+                for el in root.iter():
+                    tag = el.tag.split("}")[-1]
+                    if tag in ("dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3",
+                               "accent4", "accent5", "accent6", "hlink", "folHlink"):
+                        for ch in el:
+                            ctag = ch.tag.split("}")[-1]
+                            if ctag == "srgbClr":
+                                val = (ch.attrib.get("val") or "").upper()
+                                if hex_to_rgb(val):
+                                    scheme[tag] = val
+                            elif ctag == "sysClr":
+                                val = (ch.attrib.get("lastClr") or "000000").upper()
+                                if hex_to_rgb(val):
+                                    scheme[tag] = val
+            for mn in sorted(n for n in names if n.startswith("ppt/slideMasters/slideMaster") and n.endswith(".xml")):
+                root = ET.fromstring(z.read(mn))
+                for el in root.iter():
+                    if el.tag.split("}")[-1] == "bg":
+                        rgb = _first_color(el, scheme)
+                        if rgb:
+                            bg = rgb
+                            source = "master"
+                            break
+                if bg:
+                    break
+    except Exception:
+        pass
+    if bg is None:
+        bg = (255, 255, 255)
+    return {"scheme": scheme, "background_rgb": bg, "background_hex": rgb_to_hex(bg),
+            "background_source": source}
+
+
 def timestamp():
     return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime())
 

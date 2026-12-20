@@ -1,0 +1,3 @@
+# Test-only dependencies (tests/make_test_assets.py uses matplotlib)
+-r ../requirements.txt
+matplotlib>=3.5

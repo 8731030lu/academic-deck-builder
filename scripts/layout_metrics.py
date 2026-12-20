@@ -74,6 +74,7 @@ class MetricsEngine(object):
         self._font_cache = {}
         self._width_cache = {}
         self._resolved = {}
+        self._cjk_cap_cache = {}
         self.substitutions = []
         self.cjk_fallback = None
         self.heuristic = False
@@ -172,21 +173,27 @@ class MetricsEngine(object):
                 r = self._fc_resolve(cand) if self.fc_match else None
                 p = (r or {}).get("path") or self._lookup_filename(cand)
                 if p:
+                    # fc-match always returns something; a missing CJK candidate
+                    # may resolve to a Latin font, so verify capability here.
+                    if kind == "ea" and not self._font_cjk_capable(p):
+                        continue
+                    if kind == "latin" and self._font_cjk_capable(p):
+                        continue
                     res = {"path": p, "resolved": cand, "exact": False, "method": "fallback"}
                     break
             if res is None:
                 # any font of the right kind
                 for fn, path in sorted(self._index().items()):
                     if kind == "ea":
-                        if _is_cjk_font(path):
+                        if self._font_cjk_capable(path):
                             res = {"path": path, "resolved": fn, "exact": False, "method": "fallback-any-cjk"}
                             break
-                    elif not _is_cjk_font(path):
+                    elif not self._font_cjk_capable(path):
                         res = {"path": path, "resolved": fn, "exact": False, "method": "fallback-any"}
                         break
         if res is None:
             res = {"path": None, "resolved": None, "exact": False, "method": "none"}
-        res["cjk_ok"] = _is_cjk_font(res["path"] or res.get("resolved") or "")
+        res["cjk_ok"] = self._font_cjk_capable(res["path"] or res.get("resolved") or "")
         if family and res["path"] and not res["exact"]:
             sub = {"requested": family, "used": res["resolved"], "kind": kind}
             if sub not in self.substitutions:
@@ -194,17 +201,47 @@ class MetricsEngine(object):
         self._resolved[key] = res
         return res
 
+    def _font_cjk_capable(self, path_or_name):
+        """CJK capability probe: filename/family hints OR glyph width probe.
+
+        A CJK-capable font draws U+4E2D (中) at ~1.0em; Latin fallback fonts
+        draw a .notdef box at 0.5-0.75em (e.g. Arial 15/20, Calibri 10/20).
+        The probe catches CJK fonts whose filenames/family lack the usual hints
+        (e.g. custom/wqy-like names on Linux containers).
+        """
+        key = path_or_name or ""
+        if key in self._cjk_cap_cache:
+            return self._cjk_cap_cache[key]
+        ok = _is_cjk_font(key)
+        if not ok and key and os.path.exists(key):
+            try:
+                from PIL import ImageFont
+
+                f = ImageFont.truetype(key, 20)
+                try:
+                    fam, _style = f.getname()
+                    if _is_cjk_font(fam or ""):
+                        ok = True
+                except Exception:
+                    pass
+                if not ok:
+                    ok = float(f.getlength("\u4e2d")) >= 18.0
+            except Exception:
+                ok = False
+        self._cjk_cap_cache[key] = bool(ok)
+        return bool(ok)
+
     def _cjk_font_path(self):
         if self.cjk_fallback is None:
             for cand in PREF_EA:
                 r = self._fc_resolve(cand) if self.fc_match else None
                 p = (r or {}).get("path") or self._lookup_filename(cand)
-                if p and _is_cjk_font(p) or (p and _is_cjk_font(cand)):
+                if p and self._font_cjk_capable(p):
                     self.cjk_fallback = p
                     break
             if self.cjk_fallback is None:
                 for fn, path in sorted(self._index().items()):
-                    if _is_cjk_font(path) or _is_cjk_font(fn):
+                    if self._font_cjk_capable(path):
                         self.cjk_fallback = path
                         break
         return self.cjk_fallback

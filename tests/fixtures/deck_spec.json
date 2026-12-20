@@ -1,0 +1,218 @@
+{
+  "meta": {
+    "audience": "组会",
+    "duration_min": 15,
+    "slide_count_target": 8,
+    "author": "Demo",
+    "date": "2026-12",
+    "font_latin": null,
+    "font_ea": null
+  },
+  "slides": [
+    {
+      "id": 1,
+      "role": "title",
+      "layout": null,
+      "title": "两阶段残差门控去噪方法",
+      "title_src": "p.1 Title",
+      "subtitle": "组会汇报 · 2026-12",
+      "bullets": [],
+      "note": "开场：一句话说明本文提出两阶段去噪方法，F1 从 89.5 提升到 92.7。"
+    },
+    {
+      "id": 2,
+      "role": "agenda",
+      "layout": null,
+      "title": "汇报提纲",
+      "bullets": [
+        {
+          "text": "背景与问题：高频细节丢失",
+          "level": 0,
+          "src": "p.1 §1"
+        },
+        {
+          "text": "方法：滤波组 F + 残差门 G",
+          "level": 0,
+          "src": "p.3 §3.1"
+        },
+        {
+          "text": "主要结果：F1 89.5 → 92.7",
+          "level": 0,
+          "src": "p.4 §4.1"
+        },
+        {
+          "text": "消融与限制",
+          "level": 0,
+          "src": "p.4 §4.2; p.5 §5"
+        }
+      ],
+      "note": "按 问题→方法→结果→限制 的顺序讲，预计 15 分钟。"
+    },
+    {
+      "id": 3,
+      "role": "content",
+      "layout": null,
+      "title": "背景与问题",
+      "title_src": "p.1 §1",
+      "bullets": [
+        {
+          "text": "去噪是信号处理核心任务；现有方法在高频区丢失细节",
+          "level": 0,
+          "src": "p.1 §1"
+        },
+        {
+          "text": "基线 A：F1 = 89.5；基线 B：F1 = 90.1 但成本更高",
+          "level": 0,
+          "src": "p.2 §2"
+        },
+        {
+          "text": "本文差异：引入残差门 g(x) = sigmoid(w x + b)",
+          "level": 0,
+          "src": "p.2 §2"
+        }
+      ],
+      "note": "强调现有方法的瓶颈是高频细节，引出残差门动机。"
+    },
+    {
+      "id": 4,
+      "role": "two_col",
+      "layout": null,
+      "title": "方法：两阶段结构",
+      "title_src": "p.3 §3.1",
+      "bullets": [
+        {
+          "text": "阶段一：滤波组 F 提取特征",
+          "level": 0,
+          "src": "p.3 §3.1"
+        },
+        {
+          "text": "阶段二：残差门 G 自适应加权",
+          "level": 0,
+          "src": "p.3 §3.1"
+        },
+        {
+          "text": "训练：200 epoch，batch 64，lr 1e-3",
+          "level": 0,
+          "src": "p.3 §3.1"
+        }
+      ],
+      "figure": {
+        "file": "bohrium/local-test/fig1.png",
+        "ref": "Fig. 1",
+        "caption": "Fig. 1 训练过程中 Score 随 Step 变化",
+        "src": "p.3 Fig. 1",
+        "fit": "contain",
+        "side": "right"
+      },
+      "note": "对照 Fig. 1 说明训练曲线收敛；强调门的权重学习。"
+    },
+    {
+      "id": 5,
+      "role": "two_col",
+      "layout": null,
+      "title": "主要结果",
+      "title_src": "p.4 §4.1",
+      "bullets": [
+        {
+          "text": "F1 = 92.7，较基线 89.5 提升 3.2",
+          "level": 0,
+          "src": "p.1 Abstract; p.4 Table 2"
+        },
+        {
+          "text": "Precision 93.1，Recall 92.3",
+          "level": 0,
+          "src": "p.4 §4.1"
+        },
+        {
+          "text": "优于基线 B 的 90.1",
+          "level": 0,
+          "src": "p.2 §2; p.4 §4.1"
+        }
+      ],
+      "figure": {
+        "file": "bohrium/local-test/fig2.png",
+        "ref": "Fig. 2",
+        "caption": "Fig. 2 消融实验（A/B/C 三组 F1 对比）",
+        "src": "p.4 Fig. 2",
+        "fit": "contain",
+        "side": "right"
+      },
+      "note": "重点报 F1 的 3.2 点提升；数字与 Table 2 一致。"
+    },
+    {
+      "id": 6,
+      "role": "content",
+      "layout": null,
+      "title": "消融分析",
+      "title_src": "p.4 §4.2",
+      "bullets": [
+        {
+          "text": "移除门 G：F1 降至 90.2",
+          "level": 0,
+          "src": "p.4 §4.2"
+        },
+        {
+          "text": "移除滤波组 F：F1 降至 88.4",
+          "level": 0,
+          "src": "p.4 §4.2"
+        },
+        {
+          "text": "结论：两模块缺一不可，独立贡献显著（Fig. 2）",
+          "level": 0,
+          "src": "p.4 §4.2 Fig. 2"
+        }
+      ],
+      "note": "指向 Fig. 2 的 A/B/C 三柱对比，说明两个模块的独立贡献。"
+    },
+    {
+      "id": 7,
+      "role": "content",
+      "layout": null,
+      "title": "讨论与限制",
+      "title_src": "p.5 §5; p.6 §6",
+      "bullets": [
+        {
+          "text": "低 SNR（<5 dB）输入收益最大；>10 dB 收益衰减",
+          "level": 0,
+          "src": "p.5 §5"
+        },
+        {
+          "text": "训练成本增加 18%",
+          "level": 0,
+          "src": "p.5 §5"
+        },
+        {
+          "text": "仅在一个基准上评估，泛化性待验证",
+          "level": 0,
+          "src": "p.6 §6"
+        }
+      ],
+      "note": "如实交代适用边界与成本，避免过度宣称。"
+    },
+    {
+      "id": 8,
+      "role": "closing",
+      "layout": null,
+      "title": "结论",
+      "title_src": "p.6 §6",
+      "bullets": [
+        {
+          "text": "两阶段残差门控去噪：F1 89.5 → 92.7",
+          "level": 0,
+          "src": "p.6 §6"
+        },
+        {
+          "text": "门结构带来显著增益，训练成本增加 18%",
+          "level": 0,
+          "src": "p.4 §4.2; p.5 §5"
+        },
+        {
+          "text": "致谢：感谢聆听，欢迎提问",
+          "level": 0,
+          "src": ""
+        }
+      ],
+      "note": "收束到一条主线：门结构以 18% 成本换来 3.2 点 F1。"
+    }
+  ]
+}

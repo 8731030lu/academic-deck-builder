@@ -60,3 +60,22 @@
 - 汇总度量：`python bohrium/local-test/bench_summary.py` → `bench/bench_raw.json`；
 - 原始产物：`bohrium/local-test/bench/{B0,B1,B2}/`（deck.pptx、deck.pdf、render_report.json、
   work/build_log.json、work/consistency_report.json；B2 另有 work/repair_log.json）。
+
+## 4. v3（P0 补强）本地验证（不是重新跑 B0/B1/B2 对照）
+
+v3 没有重写上面的 B0/B1/B2 表（数据为 v2 引擎产物，保持原样，不冒充 v3 数字）。v3 的本地
+验证记录在 `bohrium/local-test/test_report_v3.json` 与 `bohrium/v3-validation-report.md`；
+要点（非官方、本地合成）：
+- 主案例 8 页经 `09_finalize.py` 一键收尾：status=success、lint 12/12、violations=0、
+  evidence issues=0、src_checks page_checked=28 / numbers_missing=0、elapsed≈15.7s；
+- A7–A26 共 19 项测试全过：A17 页级错引拦截、A18 finalize 契约、A19 max-slides 禁止拆页、
+  A20 figures[] 多图证据、A21 深色模板 lt1 文字与深底对比度、A22 伪造 soffice 分支、
+  A23 FORCE_PPTX_MIN、A24 --no-previews、A25 无 PyMuPDF 的 pypdf 图抽取回退、
+  A26 CJK 字宽探针；A7–A16 保持通过。
+- 仓库内可复现基准：`python tests/benchmark.py`（B0 朴素 vs 当前 Skill，同一 7 页合成 spec、
+  同一模板、同一 PowerPoint COM 夹具、同一 05/07 解析；输出 `tests/_bench/bench_summary.json`）。
+  本地 2026-12-20 一次运行（非官方、含 COM 热启动，耗时不可跨机比较）：B0 lint 6/12、
+  picture_aspect 失败、min token coverage 0.569、render violations 3；Skill lint 12/12、
+  5 图、2 张 cover 裁切、0 violations、min coverage 1.0、9 页（修复收敛）。
+- 运行环境限制（本机无 LibreOffice/PyMuPDF）未改变：soffice 分支只验证了调用链，
+  渲染夹具仍为 PowerPoint COM；真实容器字体/行距仍需平台复跑确认。

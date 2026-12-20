@@ -1,0 +1,25 @@
+{
+  "case_id": "local-demo-1",
+  "question": "如何在不显著增加计算成本的前提下提升信号去噪的 F1？",
+  "question_src": "p.1 Abstract",
+  "methods": [
+    {"name": "两阶段结构：滤波组 F + 残差门 G（g(x)=sigmoid(wx+b)）", "src": "p.3 §3.1"},
+    {"name": "训练设置：200 epoch、batch size 64、学习率 1e-3", "src": "p.3 §3.1"}
+  ],
+  "results": [
+    {"claim": "F1 由 89.5 提升至 92.7（+3.2）", "value": "92.7", "src": "p.4 §4.1 Table 2"},
+    {"claim": "Precision 93.1，Recall 92.3", "value": "93.1", "src": "p.4 §4.1"},
+    {"claim": "移除 G 后 F1 降至 90.2；移除 F 后降至 88.4", "value": "90.2", "src": "p.4 §4.2 Fig. 2"},
+    {"claim": "训练成本增加 18%", "value": "18", "src": "p.5 §5"}
+  ],
+  "limitations": [
+    {"text": "仅在单一基准上评估", "src": "p.6 §6"},
+    {"text": "门结构带来 18% 训练成本", "src": "p.5 §5"},
+    {"text": "低 SNR(<5 dB) 下收益最明显，>10 dB 收益衰减", "src": "p.5 §5"}
+  ],
+  "figures": [
+    {"ref": "Fig. 1", "page": 3, "file": "fig1.png"},
+    {"ref": "Fig. 2", "page": 4, "file": "fig2.png"}
+  ],
+  "talk_order": ["title", "agenda", "background", "method", "result_main", "result_ablation", "discussion", "closing"]
+}

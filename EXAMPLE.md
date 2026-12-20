@@ -21,18 +21,11 @@ python3 $S/01_env_probe.py /app/work
 python3 $S/02_pdf_inventory.py /input/paper.pdf /app/work
 python3 $S/03_template_inspect.py /input/tpl.pptx /app/work
 # Agent 通读 pdf_report.json 后写 /app/work/mainline.json、/app/work/deck_spec.json
-python3 $S/layout_metrics.py /app/work/deck_spec.json /app/work/metrics_report.json /app/work/template_report.json
-python3 $S/layout_planner.py /app/work/deck_spec.json /app/work/template_report.json /app/work/layout_plan.json
-python3 $S/04_deck_build.py /app/work/deck_spec.json /input/tpl.pptx /app/output/deck.pptx /app/work
-python3 $S/05_render_check.py /app/output/deck.pptx /app/output
-# 若 violations 非空或 build_log.fit.overflow=true：
-python3 $S/08_repair_loop.py /app/work/deck_spec.json /input/tpl.pptx /app/output/deck.pptx /app/work
-python3 $S/07_consistency_lint.py /app/output/deck.pptx /app/work
-python3 $S/06_evidence_map.py /app/work/mainline.json /app/work/deck_spec.json \
-  /app/work/build_log.json /app/output/render_report.json /app/output/evidence_map.json \
-  /app/work/pdf_report.json
-# Agent 写 /app/output/result.json 与 CHANGE_LOG.md
+python3 $S/09_finalize.py /input/case.json /app/work/deck_spec.json /input/tpl.pptx /app/output /app/work
+# 09 依次执行 metrics→planner→08 修复循环→05 终检→07 lint→06 证据映射，复制中间件并写 result.json
+# 若 result.json 的 uncertainty/evidence issues 指出问题：只改 deck_spec 对应页后重跑 09
 ```
+（分步排障时才单独运行 layout_metrics / layout_planner / 04 / 05 / 08 / 07 / 06；脚本与 09 内部一致）
 
 ## 示意输出片段
 
@@ -104,7 +97,7 @@ python3 $S/06_evidence_map.py /app/work/mainline.json /app/work/deck_spec.json \
    {"round": 2, "violations": [], "actions": [], "converged": true}]}
 ```
 
-`/app/output/result.json`（示意）：
+`/app/output/result.json`（示意，09_finalize 自动写出）：
 
 ```json
 {"case_id": "demo-1", "status": "success",
@@ -112,10 +105,19 @@ python3 $S/06_evidence_map.py /app/work/mainline.json /app/work/deck_spec.json \
              "previews": "/app/output/pages/", "evidence_map": "/app/output/evidence_map.json",
              "render_report": "/app/output/render_report.json", "build_log": "/app/output/build_log.json",
              "consistency_report": "/app/output/consistency_report.json",
-             "mainline": "/app/output/mainline.json"},
- "main_result": {"slides": 8, "template_inheritance": true, "render_consistent": true,
-                 "render_violations": 0, "lint_passed": 12, "lint_total": 12,
-                 "figures_used": ["Fig. 1", "Fig. 2"], "deviations": []},
- "uncertainty": [], "change_log": ["v2.0.0 度量版式 + 渲染实测闭环"],
+             "repair_log": "/app/output/repair_log.json", "mainline": "/app/output/mainline.json"},
+ "main_result": {"slides": 8, "slide_count_target": 8, "slide_count_ok": true,
+                 "template_inheritance": true, "render_consistent": true, "render_engine": "soffice",
+                 "render_violations": 0, "repair_rounds": 1, "repair_status": "converged",
+                 "lint_passed": 12, "lint_total": 12, "lint_failed": [],
+                 "evidence_issues": 0,
+                 "source_checks": {"claims": 28, "with_page_locator": 28, "page_checked": 28,
+                                   "numbers_checked": 16, "numbers_missing": 0, "weak_text_claims": 0},
+                 "figures_used": ["Fig. 1", "Fig. 2"], "deviations": [], "elapsed_s": 15.7},
+ "uncertainty": [], "change_log": ["v3.0.0 deterministic finalize: ..."],
  "report_url": null, "slide_count": 8}
 ```
+
+（另：`build_log.json` 顶层含 `colors`/`background`；`evidence_map.json` 含 `src_checks` 与每页
+`figures[]`；`finalize_stages.json` 记录每个 stage 的退出码/耗时；`src_checks` 全 0 缺失表示
+每条走页码定位的 claim 的数字都在所指页文本中命中。）

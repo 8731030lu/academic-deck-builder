@@ -1,6 +1,6 @@
-# METHOD.md — 方法与规则细则 v2.0（供复核、复用与维护）
+# METHOD.md — 方法与规则细则 v3.0（供复核、复用与维护）
 
-本文件说明 academic-deck-builder v2 的方法、公式、规则号与阈值；全部规则同时内置于 `scripts/`
+本文件说明 academic-deck-builder v3 的方法、公式、规则号与阈值；全部规则同时内置于 `scripts/`
 各脚本，SKILL.md 只保留执行摘要。文档与脚本同版本维护，修改需同步更新 CHANGE_LOG.md。
 
 ## 0. 输入契约（deck_spec.json，04/04b 的输入）
@@ -47,8 +47,18 @@
 `DengXian→Deng.ttf` 等。请求字体按「精确文件名 → 常见别名 → 去空格名 → 子串」匹配；仍缺失时按
 偏好链回退：ea 为 Noto Sans CJK SC → Noto Sans SC → Microsoft YaHei → SimHei → DengXian →
 WenQuanYi Zen Hei → Source Han Sans SC → SimSun；latin 为 Calibri → Carlito → Arial →
-Liberation Sans → DejaVu Sans → Noto Sans。CJK 字体判定用文件名/家族提示词（`CJK_HINTS`），
-请求的 ea 字体若无 CJK 覆盖则替换为回退 CJK 字体。每次替换写入 `MetricsEngine.substitutions`。
+Liberation Sans → DejaVu Sans → Noto Sans。CJK 判定用 `_font_cjk_capable()`：先查文件名/族名
+提示词（`CJK_HINTS`），不命中则用 Pillow 载入该字体测 U+4E2D 宽度——CJK 字体约 1.0em（20pt→20），
+拉丁字体的 notdef 为 0.5–0.75em（Calibri 10、Arial 15）会被拒；`fc-match` 对缺失 CJK 候选返回的
+拉丁字体同样按实测拒绝。请求的 ea 字体若无 CJK 覆盖则替换为回退 CJK 字体。每次替换写入
+`MetricsEngine.substitutions`。
+
+**PDF 图盘点回退（02）**：有 PyMuPDF 时用 `get_images`/`get_image_rects`；无 PyMuPDF 时用 pypdf
+`ContentStream` 解析页面内容流，维护 q/Q/cm 仿射矩阵，遇到图片 XObject 的 `/Name Do` 时把单位
+正方形经 CTM 变换得到 PDF pt bbox（top-left 约定），按 SHA-1 去重把图片保存到
+`WORKDIR/figures/fig-pNN-*.png`，写入 `pages[].images[]` 与 `figures[]`（`source=pypdf`、
+`bbox_source=pypdf_content_stream`、`file`/`px`/`size_pt`）；`figure_extraction` 记录来源。
+若内容流解析失败则 figures 为空并如实记 `none`（预览图仍可人工裁切）。
 
 **字符宽度**：`PIL.ImageFont.truetype(path, round(size)).getlength(ch)`（FreeType 实际 advance，
 单位 pt）。CJK 字符用 ea（CJK）字体测量，其余字符用 latin 字体。粗体优先找同族 `*bd/*b/*bold`
@@ -110,7 +120,8 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 字体判定用文件名/家
 - 渲染器优先级：`--pdf <path>`（复用已有 PDF）→ `soffice --headless --convert-to pdf` →
   环境变量 `RENDER_HOOK`（本地测试钩子，非容器路径）。两者都不可用 → `status=render_unavailable`，
   退出码 2，**不生成假预览**。
-- 预览：`pdftoppm -png -r 110` → `pages/page-*.png`；页数：pypdf 读 PDF 页数 vs pptx 页数。
+- 预览：`pdftoppm -png -r 110` → `pages/page-*.png`；`--no-previews` 跳过预览（修复循环中间轮
+  省时，避免 “no previews” 误记 issue）；页数：pypdf 读 PDF 页数 vs pptx 页数。
 - 文本 bbox：`pdftotext -bbox -enc UTF-8` 解析 XHTML `<page width height><word xMin yMin xMax yMax>`。
   **说明**：pdftotext 对 CJK 的 word 纵向 bbox 使用字体 FontBBox（比墨迹高约 0.9em，偏低/偏高），
   横向 xMin/xMax 为 advance 宽度精确；因此纵向边界用 bbox 中心（≈墨迹中心），横向直接用 x0/x1。
@@ -134,17 +145,28 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 字体判定用文件名/家
 
 ### 6.1 修复状态机
 
-每轮：写 `deck_spec_roundN.json` → 04 构建 → 05 渲染实测 → 读 `violations` + `fit.overflow`。
+每轮：写 `deck_spec_roundN.json` → 04 构建 → 05 渲染实测（带 `--no-previews`）→ 读
+`violations` + `fit.overflow`。
+- 04 构建失败 → 立即 `status=build_failed`（不再对旧 deck 运行 05）。
 - 无违规且无 overflow → `converged`。
 - 渲染不可用 → 停止，`status=render_unavailable`（不伪造收敛）。
-- 对有违规/溢出的页：
+- 只有 **overflow/margin 类**违规（`body_box_overflow`/`text_out_of_page`/`text_in_margin`）或
+  `fit.overflow` 才触发修复；`text_missing`/`empty_page`/`image_out_of_page` 等非版式违规不缩字
+  不拆页，直接记 `unresolved`（note 记录违规类型），避免把原本合法版式修坏。
+- 违规的 `page` 是物理页序：按当前 spec 的 slide id 顺序映射回 slide id（id 非连续也正确）。
+- 对有 overflow 的页：
   - **R1-SHRINK**：`fit.sizes` 中任一层 > 地板（[14,12,12]）→ 整页各层 −2pt，写 `body_sizes`；
-  - **R3-SPLIT**：已触地板且 `len(bullets)>1` → 按中点 `k=(n+1)//2` 拆两页，保序；次页标题加
-    「（续）」（已有后缀不重复）；`figure/figures/layout` 只留前页；全部 slide id 重排 1..N；
-  - **R-UNRESOLVED**：单 bullet 仍溢出 → 记录，不静默通过。
-- 最多 `--max-rounds 2` 轮修复（共 3 次构建+渲染）；输出 `repair_log.json`（每轮 violations、
-  actions before/after、converged）与 `deck_spec.repaired.json`；`status` ∈
-  {converged, unresolved, render_unavailable}。
+  - **R3-SPLIT**：已触地板且 `len(bullets)>1` → 若 `len(slides)+1 <= --max-slides` 则按中点
+    `k=(n+1)//2` 拆两页，保序；次页标题加「（续）」（已有后缀不重复）；`figure/figures/layout`
+    只留前页；全部 slide id 重排 1..N；若超过 `--max-slides`（来自 CLI / `CASE_MAX_SLIDES` /
+    case.json `slide_count`）→ **禁止拆页**，记 `R-UNRESOLVED reason=max_slides_reached`；
+  - **R-UNRESOLVED**：单 bullet 仍溢出 / 无 bullet 可拆 / 拆页超页数硬限 → 记录，不静默通过；
+  - 若本轮没有任何能改变 spec 的动作（全为 R-UNRESOLVED）→ 立即停止为 `unresolved`，不空转重渲染。
+- 最多 `--max-rounds 2` 轮修复（共 3 次构建+渲染）；结束后若状态为 converged/unresolved 且 PDF
+  存在，用 `05 --pdf` 复用最后一次 PDF 刷新报告与预览一次（只跑一次 pdftoppm）。
+- 输出 `repair_log.json`（每轮 violations/overflow_slides/overflow_type_slides/actions/slide_count、
+  converged、max_slides、final_status）与 `deck_spec.repaired.json`；`status` ∈
+  {converged, unresolved, render_unavailable, build_failed}。
 
 ### 6.2 一致性 lint（12 项，`consistency_report.json`）
 
@@ -160,21 +182,43 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 字体判定用文件名/家
 | 8 | runs_have_ea_latin | 每个 run 的 rPr 同时含 `<a:latin>` 与 `<a:ea>` |
 | 9 | no_empty_placeholders | 无空占位符残留 |
 | 10 | picture_aspect | 裁剪感知显示宽高比 vs 源图误差 ≤1%；短边 <2.0in 仅 warning |
-| 11 | contrast | 显式颜色的 run 对白底 WCAG 2.1 对比度：普通文本 ≥4.5，大字（≥18pt 或 ≥14pt 粗体）≥3.0 |
+| 11 | contrast | 显式颜色的 run 对 **deck 实际背景** WCAG 2.1 对比度：普通文本 ≥4.5，大字（≥18pt 或 ≥14pt 粗体）≥3.0；details 记录 background/source |
 | 12 | notes_present | 非 title/closing 页有讲稿备注 |
 
 对比度公式：相对亮度 `L = 0.2126R+0.7152G+0.0722B`（sRGB 线性化），
-`ratio = (L1+0.05)/(L2+0.05)`，白底 `L2=1`。正文色默认 #1F1F1F（15.8:1）、页脚 #595959（7.0:1）。
+`ratio = (L1+0.05)/(L2+0.05)`。背景 `L2` 由 `common.read_theme_and_bg(DECK)` 解析主题 clrScheme
+与母版 `<p:bg>`（solidFill/schemeClr/bgRef）；图片/渐变背景无纯色信息时回退白色并在 details 标记
+source=default（build_log 有 background 时兜底）。04 的颜色策略：浅底用主题 `dk1`（默认 #1F1F1F，
+对比度 15.8:1），深底（相对亮度 <0.40）改用主题 `lt1`（默认 #FFFFFF）；若与背景对比度 <4.5 再
+回退纯黑/纯白；页脚/图注浅底 #595959（7.0:1）、深底 #D9D9D9；副标题浅底 #404040、深底 #E7E6E6；
+主题 accent1 保留记录（build_log.colors.accent）。
 
 ## 7. 证据映射与实测验证（06 + 本地验证）
 
-- `06_evidence_map.py`（schema 2.0）合并 mainline / deck_spec / build_log / render_report /
-  consistency_report：逐页 claim+src、图（含 `figures[]` 列表）、备注、渲染 token 覆盖率与
-  violations 数；检查 A 每页有来源、B 图号双向一致、C 数字与论文全文（去千分位）逐 token 比对、
-  D 备注、E deviations 记录、F 预览存在；并把 render violations 与 lint failures 并入 issues。
-- 本地合成案例（8 页 mock 模板/论文）：渲染 8/8 页、violations=0、token 覆盖率 1.0、
-  lint 12/12、evidence issues=0；预测-实测正文行跨度页均误差 0.1%（逐页 0.1–0.2%）。
-- 对抗用例（A7–A16，`bohrium/local-test/test_report.json`）9/9 通过：
+- `06_evidence_map.py`（schema 2.0，v3 扩展）合并 mainline / deck_spec / build_log / render_report /
+  consistency_report：逐页 claim+src、图（**`figures[]` 列表完整写入，`figure` 保留首图兼容**）、
+  备注、渲染 token 覆盖率与 violations 数；检查 A 每页有来源、B 图号双向一致（文本提及的图号在
+  mainline.figures，且每张放置的图都在标题/图注/bullet 被引用）、C 数字与论文全文（去千分位）
+  逐 token 比对、**C2 页级定位**、D 备注、E deviations 记录、F 预览存在；并把 render violations 与
+  lint failures 并入 issues。
+- C2 页级定位规则：从 src 解析 `p.3`/`pp.2-4`/`page 3`/`第3页`（区间页展开），取
+  `pdf_report.pages[].text`（02 v3 存的单页全文；旧报告只有 600 字 preview 时按预览）合并文本，
+  compact 规范化（保留 0-9a-z/CJK）。claim 中长度 ≥2 且非平凡的数字 token 必须出现在所引页文本；
+  中文页（≥20 CJK 字）额外计算 claim 的 CJK bigram（+长度≥4 英文词）覆盖率，单元数 ≥6 且覆盖率
+  <0.12 → `claim text largely absent from cited page`。逐条写 `slide.src_checks[]`（pages、
+  pages_available、numbers_checked、numbers_missing、text_coverage、supported），顶层
+  `src_checks` 汇总 claims/with_page_locator/page_checked/numbers_checked/numbers_missing/
+  weak_text_claims；`coverage.page_level_sources` 表示至少一条通过页级核对。
+- v3 本地合成案例（8 页 mock，经 09_finalize）：status=success、渲染 8/8、violations=0、token
+  覆盖率 1.0、lint 12/12、evidence issues=0；src_checks claims=28、with_page_locator=28、
+  page_checked=28、numbers_checked=16、numbers_missing=0；预测-实测正文行跨度页均误差 0.1%。
+- v3 测试 A7–A24（`bohrium/local-test/test_report_v3.json`，17/17）：A7–A16 回归全部通过；
+  A17 页级错引（92.7 引 p.2）被 C2 捕获；A18 09_finalize 契约/产物/stages；A19 `--max-slides 1`
+  禁止拆页并记 `max_slides_reached`；A20 `figures[]` 2 图/4 图证据完整；A21 深色模板
+  (#0B1F3A) 文字转 lt1、lint 按深底通过；A22 伪造 `soffice.cmd` 走通 05 的 soffice 分支；
+  A23 `FORCE_PPTX_MIN=1` 兜底（backend=pptx_min、inheritance=false）；A24 `--pdf --no-previews`
+  跳过预览且 status=rendered。
+- v2 历史测试（A7–A16，`bohrium/local-test/test_report.json`）9/9 通过：
   长标题降至 24pt/3 行（R-TITLE-SHRINK）；16:9 图入 1.11 容器 cover 裁切左右各 0.1876、
   aspect_ratio_error=0；2 图堆叠/4 图 2×2 网格 cell 互不重叠；缺失字体回退
   FontDoesNotExist-XYZ→Calibri、NoSuchCJK-XYZ→Noto Sans SC 并记录；浅黄 #FFF2A8 被 contrast
@@ -192,7 +236,17 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 字体判定用文件名/家
 `build_log.json`（schema_version 2.0）每页记录：`layout`、`master`、`title_fit`、`fit`
 （`box_xywh_in`、`est_h_in`、`overflow`、`sizes`、`rule`、`paragraphs`）、`figures[]`
 （`cell`、`placed.fit`、`placed.crop`、`placed.aspect_ratio_error`）、`decisions`（规则号）、
-`deviations`、`footer`、`notes_len`。
+`deviations`、`footer`、`notes_len`；顶层新增 `colors`（dk1/title/body/subtitle/footer/caption/
+accent/background）与 `background`（hex/source/dark_follow_lt1）。
+
+`pdf_report.json`（02 v3）：`pages[].text` 存单页全文（≤20000 字符）供 06 C2 使用；
+`text_preview` 保留 600 字兼容；`figure_extraction` ∈ {pymupdf, pypdf_fallback, none}；
+`figures[]` 含 `page/bbox/size_pt/px/file/source/bbox_source`。
+
+`09_finalize.py` 产出：`result.json`（标准字段 + `main_result.slide_count_target/slide_count_ok/
+backend/render_engine/repair_rounds/repair_status/lint_failed/evidence_issues/source_checks/
+artifacts_copied/elapsed_s`；`output_contract` 全部键放顶层，`slide_count` 用实测值）与
+`finalize_stages.json`（每 stage 的 code/elapsed_s/ok/tail、总 elapsed、最终 status）。
 
 deviations 取值：`template_unavailable`、`template_parse_error`、`layout_missing→<name>`、
 `title_placeholder_missing`、`body_placeholder_missing`、`picture_placeholder_missing`、
@@ -203,7 +257,9 @@ deviations 取值：`template_unavailable`、`template_parse_error`、`layout_mi
 `render_report.json`（schema_version 2.0）字段：`status`、`render_engine`、`page_count_pptx/pdf/match`、
 `page_size_pt`、`fonts_requested/used`、`font_substitutions`、`per_page[]`、`violations[]`、
 `notes_present_pages`、`issues`。`consistency_report.json`：`checks[]`（id/name/passed/failed_count/
-failures/details）、`summary`。`repair_log.json`：`rounds[]`、`converged`、`status`、`final_spec`。
+failures/details）、`summary`。`repair_log.json`：`rounds[]`（含 `overflow_type_slides`、
+`slide_count`、`actions[].rule/reason`）、`max_slides`、`converged`、`status`、`final_spec`、
+`final_report_refreshed`。
 
 ## 9. 已知限制
 
@@ -215,6 +271,21 @@ failures/details）、`summary`。`repair_log.json`：`rounds[]`、`converged`�
   极端异常，可能影响 `text_in_margin` 的边界判定（`body_box_overflow` 用行中心估计更稳）。
 - 图片越界检查需 PyMuPDF；容器未装时该项跳过并在 issues 记录，其余检查仍执行。
 - 修复循环实现 R1 缩字与 R3 拆页；R2 换布局在规划阶段按角色/占位符选择，不动态重排；
-  R4 cover 裁切与 R5 字体替换在构建期固定一轮完成（写入 build_log）。
+  R4 cover 裁切与 R5 字体替换在构建期固定一轮完成（写入 build_log）。页数达到 `slide_count`
+  硬上限时 R3 不拆页，可能留下 `unresolved`（由模型精简内容后重跑）。
+- 背景色解析只支持母版 `<p:bg>` 的 solidFill/schemeClr/bgRef；图片/渐变背景回退白色且
+  lint details 标 `background_source=default`；逐页独立背景未解析（以母版为准）。
+- 06 C2 的页级核对依赖 02 v3 的 `pages[].text`；旧报告仅有 600 字 preview 时对长页可能漏检
+  页末数字（会按 preview 判定并视为可用）；中文覆盖率阈值（0.12）是宽松防错阈值，不是语义
+  蕴含判定，改写较大的合理 claim 仍可能落到 warning 以下。
+- 09_finalize 假设 01/02/03 与 mainline.json 已由前序阶段写入 WORKDIR；缺 case.json 时会标
+  partial 并列出原因；若未安装 python-pptx，04 退到 pptx_min，09 会因 inheritance=false 把
+  status 降为 partial（如实反映模板继承缺失）。
 - pptx_min 兜底无备注、无模板继承、cover 退化为 contain（如实记录）。
 - 4 图 2×2 网格的短边可能 <2.0in（属正常网格尺寸，lint 仅 warning）。
+- 本机（Windows）没有 LibreOffice/soffice：soffice 分支通过伪造 `soffice.cmd` 调用本地 COM
+  渲染夹具验证了调用链，但 LibreOffice 实际行距/字体嵌入仍属未实测边界；无 PyMuPDF 时
+  `02` 走 pypdf 内容流回退（本机无 fitz，mock 论文 6 页检出 p.3/p.4 两图、bbox 与 2 个 PNG，
+  A25 已验证）；内容流解析只覆盖标准 q/Q/cm/Do 常见生成器输出，复杂裁剪/表单 XObject 可能无 bbox。
+- `ensure_pptx` 无 python-pptx 时最多尝试 pip 安装 35s（`--timeout 10 --retries 0`，
+  `PPTX_PIP_TIMEOUT` 可调，`PPTX_NO_PIP=1` 跳过），随后降级 pptx_min。

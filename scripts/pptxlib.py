@@ -3,7 +3,8 @@
 
 Backend selection order:
   1. python-pptx (full template inheritance),
-  2. one-time `pip install python-pptx` (<=240 s),
+  2. one-time `pip install python-pptx` (fast-fail: --timeout 10 --retries 0,
+     overall <=35 s by default; override PPTX_PIP_TIMEOUT, skip with PPTX_NO_PIP=1),
   3. pptx_min (stdlib-only minimal builder; no template inheritance, no notes).
 
 Both backends expose the same Deck/Slide facade so deck_build logic stays
@@ -74,18 +75,25 @@ def ensure_pptx():
         except Exception:
             pass
     code = 1
-    try:
-        import subprocess
+    if os.environ.get("PPTX_NO_PIP") != "1":
+        try:
+            import subprocess
 
-        p = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "python-pptx"],
-            capture_output=True,
-            text=True,
-            timeout=240,
-        )
-        code = p.returncode
-    except Exception:
-        code = 1
+            timeout_s = 35
+            try:
+                timeout_s = max(5, int(os.environ.get("PPTX_PIP_TIMEOUT", "35")))
+            except Exception:
+                pass
+            p = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                 "--timeout", "10", "--retries", "0", "python-pptx"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            code = p.returncode
+        except Exception:
+            code = 1
     if code == 0:
         try:
             import pptx  # noqa: F401

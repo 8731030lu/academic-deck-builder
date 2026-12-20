@@ -1,6 +1,89 @@
 # CHANGE_LOG.md — 版本记录
 
-## v2.0.0（度量版式 + 渲染实测闭环；本地验证完成，待提交）
+## v3.0.0（针对 72 分反馈的 P0 补强：一键收尾 + 页级证据 + 硬约束 + 模板背景色；未提交）
+
+新增脚本：
+- `09_finalize.py`：一键收尾编排器。参数 `<case.json> <deck_spec.json> <template.pptx> <OUTDIR> <WORKDIR>
+  [--max-rounds 2] [--no-repair] [--no-previews]`。依次运行 layout_metrics → layout_planner →
+  08_repair_loop（04+05 有界循环）→ 05 终检（复用 PDF 生成预览）→ 07 lint → 06 证据映射；
+  把 mainline/build_log/repair_log/consistency_report/pdf_report/metrics_report/layout_plan/env_report/
+  template_report 以及最终 deck_spec 复制到 OUTDIR；生成 `result.json`：顶层保留 case.json
+  `output_contract` 全部字段（`slide_count` 用实测页数）、`case_id`、status（success/partial/failed）、
+  inputs/outputs/main_result/uncertainty/change_log；把 case.json 的 `slide_count` 作为 08 的
+  `--max-slides` 硬上限；校验页数/继承/渲染/lint/证据问题；写 `finalize_stages.json`（每阶段耗时与退出码）。
+  按 stage 失败/未收敛给出 partial/failed 与 uncertainty 原因。
+- `common.py` 新增 `hex_to_rgb/rgb_to_hex/rel_luminance/contrast_ratio/read_theme_and_bg`：
+  从 pptx 包解析主题 clrScheme 与母版 `<p:bg>`（solidFill/schemeClr/bgRef），供 04/07 共用。
+
+修改脚本：
+- `04_deck_build.py`：颜色不再硬写 `1F1F1F/595959/404040`。按模板母版背景亮度选择主题 `dk1`
+  （浅底）或 `lt1`（深底），必要时按 WCAG 对比度 <4.5 回退到纯黑/纯白；记录
+  `build_log.colors`（dk1/title/body/subtitle/footer/caption/accent/background）与
+  `build_log.background`（hex/source/dark_follow_lt1）；`accent1` 保留供下游使用；副标题/图注/
+  缺图占位文字统一走 COLORS。
+- `05_render_check.py`：新增 `--no-previews`（跳过 pdftoppm，供修复循环中间轮节省时间；不再因
+  “未生成预览”记 issue）；最终轮仍用 `--pdf` + 默认预览刷新；渲染钩子/soffice 行为不变。
+- `06_evidence_map.py`：
+  - 支持多图 `figures[]`：每页 evidence 写入完整 `figures` 列表（`figure` 保留首图兼容），
+    逐张检查“放置的图必须在标题/图注/bullet 中被引用”，`coverage.figure_refs` 基于 figures[]；
+  - 新增 **C2 页级定位校验**：从 claim 的 `src` 解析 `p.3`/`pp.2-4`/`page 3`/`第3页`，用
+    `pdf_report.pages[].text` 的对应页文本核对：claim 中的数字必须出现在所引页（而不是全文
+    任意位置）；中文页（≥20 CJK 字）额外计算 CJK bigram + 英文词的覆盖率，<0.12 且单元数≥6
+    判为 `claim text largely absent from cited page`；新增 `src_checks` 汇总
+    （claims/with_page_locator/page_checked/numbers_checked/numbers_missing/weak_text_claims）与
+    coverage.page_level_sources；`slide.src_checks` 逐条记录 pages/numbers/coverage/supported；
+  - `deck` 块补充 colors/background。
+- `07_consistency_lint.py`：对比度改为按 deck 实际背景计算（`read_theme_and_bg` 解析母版背景；
+  build_log 有 background 时兜底），`contrast.details` 记录 `background` 与 `background_source`；
+  深色模板使用 lt1 浅色字时不再误报；描述更新为 “vs deck background”。
+- `08_repair_loop.py`：修复状态机加约束与分流：
+  - 只有 `body_box_overflow/text_out_of_page/text_in_margin`（以及 build_log.fit.overflow）触发
+    R1/R3；`text_missing/empty_page/image_out_of_page` 等非版式违规不缩字不拆页，直接
+    `unresolved` 并记录类型；
+  - violation 的物理页号按 spec 顺序映射到 slide id（避免 id 非顺序时错配）；
+  - `--max-slides N`（或 case.json `slide_count` / `CASE_MAX_SLIDES` / WORKDIR/case.json）：拆页会
+    导致 len+1 > N 时禁止 R3，记 `R-UNRESOLVED reason=max_slides_reached`；若无任何可改变 spec
+    的动作立即停止为 unresolved（不再空转重渲染）；
+  - 04 构建失败时记录 `build_failed` 并停止，不再对 stale deck 运行 05；
+  - 中间轮 05 带 `--no-previews`，结束时用 `--pdf` 复用最后一次 PDF 刷新报告与预览一次。
+- `02_pdf_inventory.py`：每页新增完整单页文本 `text`（≤20000 字符）供 06 页级校验；保留
+  `text_preview` 兼容旧报告。**无 PyMuPDF 图抽取回退**：用 pypdf 解析页面内容流
+  （ContentStream 的 q/Q/cm 矩阵 + `/Name Do`）计算图片放置 bbox（PDF pt，top-left 约定），
+  按 SHA-1 去重保存到 `WORKDIR/figures/` 并写入 `figures[]`（`source=pypdf`、
+  `bbox_source=pypdf_content_stream`、`file`、`px`、`size_pt`）；`figure_extraction` 记录
+  `pymupdf` / `pypdf_fallback` / `none`。本地无 fitz 时 mock 论文 6 页可检出 p.3/p.4 两张图
+  （bbox 342.8×218.9pt）并保存 2 个 PNG。
+- `layout_metrics.py`：新增 `_font_cjk_capable()` 字族探针——先查文件名/族名提示，再用
+  Pillow 载入字体测 U+4E2D 字宽（CJK≈1.0em；Arial 0.75em/Calibri 0.5em notdef 会被拒），
+  缓存结果；修正 fc-match 对缺失 CJK 候选返回拉丁字体时被误当 CJK 的问题（候选必须实测
+  可画 CJK）；`resolve_family` 对 ea/latin 候选与 fallback-any 都用能力判定。
+- `pptxlib.py`：`ensure_pptx()` 的 pip 安装改为快速失败（`--timeout 10 --retries 0`，整体默认
+  ≤35s，可用 `PPTX_PIP_TIMEOUT` 覆盖，`PPTX_NO_PIP=1` 跳过），避免无网容器耗 240s 才降级。
+- 仓库生态（GitHub 仓库同步）：`LICENSE`（MIT）、`requirements.txt`、`tests/`
+  （`make_test_assets.py` 合成素材生成、`run_tests.py` A7–A26 自举回归、`benchmark.py`
+  B0 vs Skill 本地对照、PowerPoint COM 渲染夹具 `hook_render_pdf.py`/`render_pdf_com.ps1`、
+  `fixtures/`、`tests/README.md`）。
+- 文档同步：SKILL.md（v3 流程：推荐 09 一键收尾 + 6b–8 分步调试；硬规则增加 slide_count 上限、
+  模板背景色、违规类型分流、页级证据）、README/METHOD/SUBMISSION/EXAMPLE/BENCHMARK 更新版本与说明。
+
+本地验证（v3，非官方）：
+- 主案例（8 页 mock，经 09_finalize 一键收尾）：`status=success`，slides=8/8 target，lint 12/12，
+  violations=0，repair converged，evidence issues=0，`src_checks`：28 claims 全部有页码定位、
+  28 条完成页级核对、numbers_missing=0，elapsed≈15.7s；result.json 顶层含 report_url/slide_count=8。
+- 回归 + 新特性测试 A7–A26 共 19/19 通过：A7–A16 保持通过（长标题、cover、多图 grid、字体回退、
+  低对比度、无渲染器、数字错配、修复收敛、度量精度）；A17 页级错引（92.7 引到 p.2）被 C2 捕获；
+  A18 finalize 契约/产物/stages；A19 max-slides=1 禁止拆页并记 max_slides_reached；
+  A20 figures[] 多图证据映射；A21 深色模板 (#0B1F3A) 文字自动转 lt1 且 contrast 按深底通过；
+  A22 伪造 soffice.cmd 走通 05 的 soffice 分支（render_engine=soffice、有预览）；
+  A23 FORCE_PPTX_MIN 兜底构建（backend=pptx_min、inheritance=false）；
+  A24 `--pdf --no-previews` 跳过预览且 status=rendered；
+  A25 无 fitz 时 pypdf 图抽取回退（p.3/p.4 图、bbox、保存文件）；
+  A26 改名 CJK 字体（无文件名提示）被字宽探针识别、拉丁字体被拒。
+- 未实测边界保持诚实记录：真实 LibreOffice 渲染行距（本地伪造 soffice 验证调用链但仍是 COM 渲染）、
+  真实 Linux 容器缺少 CJK 字体/无 PyMuPDF 时的图抽取（本机无 fitz 已验证 pypdf 回退；容器字体
+  探针为逻辑测试）、平台 3 个固定案例。
+
+## v2.0.0（度量版式 + 渲染实测闭环；平台评分 72.0/100，outcome=partial）
 
 新增脚本：
 - `layout_metrics.py`：字体文件索引（Windows/Linux/macOS 字体目录）+ 可选 fc-match；Pillow/FreeType

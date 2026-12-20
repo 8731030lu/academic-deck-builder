@@ -1,0 +1,6 @@
+# Runtime dependencies for academic-deck-builder (Skill)
+# External tools (not pip): LibreOffice/soffice + poppler (pdftotext/pdftoppm/pdffonts),
+# optional fc-match/fc-list on Linux, optional PyMuPDF for figure bboxes.
+python-pptx>=1.0
+Pillow>=9.0
+pypdf>=4.0

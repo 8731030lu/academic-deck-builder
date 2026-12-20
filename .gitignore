@@ -1,0 +1,16 @@
+# generated test assets / outputs
+tests/assets/
+tests/_out/
+tests/_work/
+tests/_bench/
+tests/test_report_v3.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# local editor/os
+.DS_Store
+Thumbs.db

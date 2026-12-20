@@ -25,7 +25,8 @@ if _THIS not in sys.path:
 import layout_metrics  # noqa: E402
 import layout_planner  # noqa: E402
 import pptxlib  # noqa: E402
-from common import load_json, save_json  # noqa: E402
+from common import (load_json, save_json, read_theme_and_bg, rgb_to_hex,  # noqa: E402
+                    rel_luminance, contrast_ratio, hex_to_rgb)
 
 SPEC_PATH = sys.argv[1]
 TEMPLATE = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -121,21 +122,38 @@ if FONTS["title_ea"] in (None, ""):
 if FONTS["body_latin"] in (None, ""):
     FONTS["body_latin"] = "Calibri"
 
-COLORS = {
-    "dk1": theme_colors.get("dk1", "1F1F1F"),
-    "body": "1F1F1F",
-    "footer": "595959",
-    "accent": theme_colors.get("accent1", "4472C4"),
-}
+COLORS = {}
 
 
 def _hex_ok(c):
     return bool(re.fullmatch(r"[0-9A-Fa-f]{6}", c or ""))
 
 
-for _k in list(COLORS):
-    if not _hex_ok(COLORS[_k]):
-        COLORS[_k] = {"dk1": "1F1F1F", "body": "1F1F1F", "footer": "595959", "accent": "4472C4"}[_k]
+# ---- template-aware colors (v3): follow master background + theme dk1/lt1 --
+tpl_bg_info = read_theme_and_bg(TEMPLATE) if (TEMPLATE and os.path.exists(TEMPLATE)) else {
+    "scheme": {}, "background_rgb": (255, 255, 255), "background_hex": "FFFFFF",
+    "background_source": "default"}
+scheme = dict(theme_colors or {})
+for _k, _v in (tpl_bg_info.get("scheme") or {}).items():
+    scheme.setdefault(_k, _v)
+BG_RGB = tpl_bg_info.get("background_rgb") or (255, 255, 255)
+_DARK = rel_luminance(BG_RGB) < 0.40
+_TEXT = scheme.get("lt1") if _DARK else scheme.get("dk1")
+if not _hex_ok(_TEXT):
+    _TEXT = "FFFFFF" if _DARK else "1F1F1F"
+if contrast_ratio(hex_to_rgb(_TEXT), BG_RGB) < 4.5:
+    _TEXT = "FFFFFF" if _DARK else "1F1F1F"
+_MUTED = "D9D9D9" if _DARK else "595959"
+_SUB = "E7E6E6" if _DARK else "404040"
+ACCENT = scheme.get("accent1") if _hex_ok(scheme.get("accent1")) else "4472C4"
+COLORS = {
+    "dk1": _TEXT, "title": _TEXT, "body": _TEXT, "subtitle": _SUB,
+    "footer": _MUTED, "caption": _MUTED, "accent": ACCENT,
+    "background": rgb_to_hex(BG_RGB),
+}
+for _k in ("dk1", "title", "body", "subtitle", "footer", "caption", "accent", "background"):
+    if not _hex_ok(COLORS.get(_k)):
+        COLORS[_k] = {"background": "FFFFFF", "accent": "4472C4"}.get(_k, "1F1F1F")
 
 SIZES = {
     "title": int(meta.get("title_size", 28)),
@@ -242,6 +260,8 @@ log = {
     "font_substitutions": FONT_SUBS,
     "metrics_engine": engine.info(),
     "colors": COLORS,
+    "background": {"hex": COLORS["background"], "source": tpl_bg_info.get("background_source"),
+                   "dark_follow_lt1": bool(_DARK)},
     "sizes": SIZES,
     "floors": FLOORS,
     "slides": [],
@@ -289,13 +309,13 @@ for idx, ss in enumerate(slides_spec):
             rec["deviations"].append("title_overflow_unresolved:size=%d lines=%d" % (title_size, tplan["lines"]))
         elif title_size != int(ss.get("title_size") or SIZES["title"]):
             rec["deviations"].append("title_shrunk:%d->%d" % (int(ss.get("title_size") or SIZES["title"]), title_size))
-        sh = slide.set_title(title, size_pt=title_size, bold=True, color=COLORS["dk1"],
+        sh = slide.set_title(title, size_pt=title_size, bold=True, color=COLORS["title"],
                              latin=FONTS["title_latin"], ea=FONTS["title_ea"])
         rec["title_ph_used"] = sh is not None
         if sh is None:
             rec["deviations"].append("title_placeholder_missing")
             slide.add_textbox(0.5, 0.32, deck.w_in - 1.0, 1.0,
-                              [{"text": title, "bold": True}], title_size, COLORS["dk1"],
+                              [{"text": title, "bold": True}], title_size, COLORS["title"],
                               FONTS["title_latin"], FONTS["title_ea"], name="Title")
     else:
         rec["title_ph_used"] = False
@@ -306,16 +326,16 @@ for idx, ss in enumerate(slides_spec):
     if role == "title":
         sub = ss.get("subtitle") or ""
         if sub:
-            sh2 = slide.set_subtitle(sub, size_pt=18, color="404040",
+            sh2 = slide.set_subtitle(sub, size_pt=18, color=COLORS["subtitle"],
                                      latin=FONTS["body_latin"], ea=FONTS["body_ea"])
             if sh2 is None:
                 slide.add_textbox(0.5, 1.55, deck.w_in - 1.0, 0.6,
-                                  [{"text": sub, "bullet": False}], 18, "404040",
+                                  [{"text": sub, "bullet": False}], 18, COLORS["subtitle"],
                                   FONTS["body_latin"], FONTS["body_ea"], name="Subtitle")
         if meta.get("author") or meta.get("date"):
             line = "  ·  ".join(x for x in [meta.get("author"), meta.get("date")] if x)
             slide.add_textbox(0.5, deck.h_in - 0.85, deck.w_in - 1.0, 0.4,
-                              [{"text": line, "bullet": False}], 14, "595959",
+                              [{"text": line, "bullet": False}], 14, COLORS["footer"],
                               FONTS["body_latin"], FONTS["body_ea"], name="AuthorLine")
 
     # ---- body (G1: real font metrics) ------------------------------------
@@ -401,13 +421,13 @@ for idx, ss in enumerate(slides_spec):
                 if cap:
                     cpx, cpy, cpw, cph = cap_positions[i]
                     slide.add_textbox(cpx, cpy, cpw, cph,
-                                      [{"text": cap, "bullet": False}], 11, "595959",
+                                      [{"text": cap, "bullet": False}], 11, COLORS["caption"],
                                       FONTS["body_latin"], FONTS["body_ea"], name="FigCaption")
             else:
                 rec["deviations"].append("figure_missing:%s" % os.path.basename(fig_path or "?"))
                 slide.add_textbox(cx, cy, cw, ch,
                                   [{"text": "[图缺失: %s - %s]" % (fig.get("ref", "?"), fig.get("src", "?")),
-                                    "bullet": False}], 14, "808080",
+                                    "bullet": False}], 14, COLORS["caption"],
                                   FONTS["body_latin"], FONTS["body_ea"], name="FigMissing")
                 entry["status"] = "missing"
             rec["figures"].append(entry)
