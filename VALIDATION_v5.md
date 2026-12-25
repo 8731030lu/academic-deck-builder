@@ -17,7 +17,7 @@
 | 5 复杂表格 | `pptxlib.py`、`04_deck_build.py`、`06_evidence_map.py` | `headers` 支持二维多行表头；`merges` 支持 0 基矩形合并（先 merge 后填字）；`align`、`font_size`；04 迭代估算字号 8–16pt 与行高，超框记 `table_may_overflow`；06 展平表头做数字证据；`pptx_min` 兼容并退化文本 | A33 2 行表头+水平合并，`is_merge_origin/is_spanned` 通过、0 violations、表格数字证据通过；A27 回归通过 |
 | 文档/测试 | `SKILL.md`、`README.md`、`METHOD.md`、`CHANGE_LOG.md`、`SUBMISSION.md`、`BENCHMARK.md`、`AGENT_BENCHMARK.md`、`README` 目录、`run_v5_tests.py` | 更新到 v5；SKILL 保持单路径精简（9,468 B / 90 行）；补表头/合并、背景、题注裁切说明 | 人工核对 |
 
-包统计：`bohrium/v5/` 共 **26 个文本文件、371,434 bytes、最大 29,509 bytes（pptxlib.py）**；
+包统计：`bohrium/v5/` 共 **26 个文本文件、372,065 bytes、最大 29,509 bytes（pptxlib.py）**；
 无二进制、无 `__pycache__`、无 token/密钥（正则扫描 0 命中）。
 
 ## 2. 真实 LibreOffice 校准（Windows LibreOffice 26.8.4.1）
