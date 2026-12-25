@@ -75,6 +75,8 @@
   成功即表示真实 Linux soffice 下 14/14 项通过（`status=success`、8 页、0 violations、
   `render_engine=soffice`、契约与降级路径通过）。唯一注解是 GitHub 的 Node.js 20 弃用提醒。
 - 该结果覆盖 Ubuntu 最新 runner + apt 版 LibreOffice + Noto CJK 的平台目录预检（mock 资产）；
+  v5.0.1 补丁推送后，run **51742985128**（`c41a653`）与 run **51743092585**（`75c5bc5`）均
+  **completed successfully**（#4 耗时 1m24s），真实 Linux soffice 下 14/14 再次通过。
   平台正式隐藏案例与真实 base-Agent 对照仍未执行。
 
 ## 5. 本地主案例（合成 mock，经 09_finalize）
@@ -140,6 +142,7 @@ v5 按顺序补齐了上一轮列出的五项本地边界：真实 soffice 校�
 在 Windows LO 26.8 上成立；矢量/扫描题注裁切、渐变/图片/版式背景、多行表头/合并表格均有
 可复现的自动化测试与诚实降级；base-Agent 对照交付了可执行工具与预注册规则，但没有伪造真实
 对照结果。提交前 Agent 从零试跑进一步修复了宽图裁切、空图片占位符与过期 lint 报告三个缺陷；
-修复后 v5 本地 **27/27**、两个从零试跑 success、Windows 平台目录预检 **14/14**，Ubuntu CI 需在
-本次补丁推送后复跑确认。Linux 预检基于合成资产，真实公版/隐藏案例与真实 base-Agent 对照
-仍待验证，是否使用剩余平台配额应结合后续真实案例结果决定。
+修复后 v5 本地 **27/27**、两个从零试跑 success、Windows 平台目录预检 **14/14**，Ubuntu CI
+  run 51742985128 / 51743092585 在真实 Linux soffice 下再次通过（14/14，1m24s）。Linux 预检基于
+  合成资产，真实公版/隐藏案例与真实 base-Agent 对照仍待验证，是否使用剩余平台配额应结合后续
+  真实案例结果决定。
