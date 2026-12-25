@@ -1,4 +1,4 @@
-# SUBMISSION.md — 学术 PPT 模板与格式适配 Skill（academic-deck-builder v3.0）
+# SUBMISSION.md — 学术 PPT 模板与格式适配 Skill（academic-deck-builder v5.0）
 
 ## 好任务：解决什么真实问题，为什么值得做
 
@@ -30,25 +30,26 @@
    [18,16,14]→地板 [14,12,12] 规则化缩字，带规则号与预测值；
 7. 构建（04）：真实版式添加、占位符填充、标题/正文按实测缩字、**cover 真裁切**（crop_left/right/
    top/bottom）、多图 1×2 / 2×2 grid、中英双字体 run、页脚/页码统一；**文字/页脚颜色跟随模板
-   母版背景亮度**（浅底用主题 dk1、深底用 lt1，并做 WCAG 对比度兜底），accent1 保留记录；
-   `build_log.json` schema 2.0 记录 `title_fit`/`fit`（含 `box_xywh_in`）/`figures[]`/`decisions`/
-   `colors`/`background`/`font_substitutions`/`deviations`；
+   母版/版式背景**（浅底用主题 dk1、深底用 lt1，支持渐变 stops 与图片均值/p10/p90 最坏对比度），
+   accent1 保留记录；**原生表格支持多行表头、合并单元格、对齐与自动字号/行高估算**；保存回填
+   python-pptx 会丢失的 gradient/image 模板背景；`build_log.json` schema 2.0 记录 `title_fit`/`fit`
+   （含 `box_xywh_in`）/`figures[]`/`table`/`colors`/`background`/`font_substitutions`/`deviations`；
 8. **渲染实测**（05）：soffice（或 `--pdf`/`RENDER_HOOK`）→ PDF → 逐页 PNG；`pdftotext -bbox`
    提取文本 bbox 检测越界/安全区；逐页 token 覆盖率（≥0.98）；`body_box_overflow` 检测正文墨迹
    超出版心占位符框；图片 bbox（PyMuPDF 可用时）；notes 回读；预测-实测高度偏差；`violations[]`；
-   `--no-previews` 供修复中间轮省时；
+   `--no-previews` 供修复中间轮省时；soffice 使用独立 profile 避免锁冲突；
 9. **自动修复循环**（08）：读 `violations[]` + `fit.overflow`，按状态机 R1 缩字（未触底）→
    R3 拆页（触底，保序、次页标题加「（续）」），最多 2 轮（共 3 次构建+渲染），输出
    `repair_log.json`；只有 overflow/margin 类触发缩字拆页，text_missing 等非版式违规不误修；
    **拆页受 `--max-slides`（case.json slide_count）硬约束**，超限记 `max_slides_reached` 并标
    unresolved；不可修复或渲染不可用时如实标 `unresolved`/`render_unavailable`/`build_failed`；
 10. **全册一致性 lint**（07）：12 项检查（继承链、页数一致、标题位置、页脚/页码存在与位置、
-    字号地板、run 的 latin+ea、空占位符、图片比例、WCAG 对比度**按模板实际背景**、notes），
+    字号地板、run 的 latin+ea、空占位符、图片比例、WCAG 对比度**按逐页实际背景**、notes），
     报告 `consistency_report.json`；
 11. 证据映射（06）：逐页 claim+src+`figures[]` 多图+备注+渲染覆盖率，图号双向一致、数字与论文
     全文交叉比对；**C2 页级定位**：解析 src 的 `p.N`/`pp.M-N`/`第N页`，核对引用的数字必须出现
     在所引页文本（中文页另算 claim 文本覆盖率），`src_checks` 汇总核对结果；并入 render
-    violations 与 lint failures；
+    violations 与 lint failures；多行表头表格展平做数字证据；
 12. **一键收尾**（09_finalize.py）：一次调用编排 度量→规划→08 修复→05 终检→07 lint→06 证据映射，
     把中间件复制到 /app/output，并生成 result.json（case_id + output_contract 全部字段 +
     slide_count 校验 + status/uncertainty/change_log + 各阶段耗时 `finalize_stages.json`）。
@@ -67,7 +68,8 @@ finalize_stages.json、CHANGE_LOG.md。
 
 **可复用资源**：`scripts/` 15 个 Python 文件（python 标准库 + python-pptx/Pillow/pypdf 可选增强，
 缺失时自动降级并记录）、`METHOD.md` 规则与公式、`EXAMPLE.md` 调用示例、`SKILL.md` 执行流程、
-`BENCHMARK.md` 本地增益对照。全部为文本资源，无二进制、单文件 <500KB、总量 <2MB。
+`BENCHMARK.md` 本地增益对照、`AGENT_BENCHMARK.md` 配对评测协议与预注册 rubric、
+`references/CALIBRATION.md` 真实 LibreOffice 校准数据。全部为文本资源，无二进制、单文件 <500KB、总量 <2MB。
 
 ## 好效果：对比与增益（本地合成基准，非官方结果）
 
@@ -103,10 +105,21 @@ PowerPoint COM 渲染夹具、同一 v2 实测器（`BENCHMARK.md`，`bohrium/lo
   28 条 claim 全部完成页级核对、numbers_missing=0；v3 测试 A7–A26 19/19 通过（含无 PyMuPDF 的
   pypdf 图抽取回退与 CJK 字宽探针）；仓库附 `tests/`（自举回归 + B0 vs Skill 基准）、
   `requirements.txt` 与 MIT `LICENSE`。
-- 平台官方评分：v1 69.67/100（partial）、v2 72.0/100（partial）；v3 本地验证完成并提交一次
-  （结果记录见 `CHANGE_LOG.md` / 仓库中 `bohrium` 工作区记录）。
-
+- 平台官方评分：v1 69.67/100（partial）、v2 72.0/100（partial）、v3 71.0/100（partial，
+  attempt 172242，2026-12-25 final）。
+- v4（本地验证，未提交平台/未推送）：SKILL 入口 25.2KB → 8.9KB，默认单路径（盘点→spec→09→修 spec重跑）；
+  FIT_RATIO 0.92 留渲染余量；max-slides 下新增 R2 紧凑 11/10/10pt；06 页码变体与不可靠页
+  warning 降级（result 增 evidence_warnings）；新增原生可编辑表格（表头 accent、表格 claim 页级核对）；
+  04b 保留 subtitle 与多图 figures[]；v4 测试 A7–A29 22/22，主案例 09 仍 success。
+- v5（本地验证，未提交平台/未推送）：在 v4 基础上完成五项边界补强——① 真实 Windows LibreOffice
+  26.8.4.1 校准：14/18/20/24pt 行距因子均 1.20×字号，4 行跨度预测 0.90in=实测 0.90in，段落 pitch
+  模型 31.92pt vs 实测 31.2pt（偏保守），0 violations，A30 用真实 soffice 校验；② base-Agent
+  对照协议与 `compare_agents.py`（85 分自动 + 15 分盲评，≥3 次重复 median/IQR；仅合成自测通过，
+  真实 base 未运行）；③ 矢量/扫描页按题注裁切 `page_crop`（整页图排除、needs_review）A31；④
+  渐变/图片/版式级背景解析与保存回填 A32；⑤ 原生多行表头/合并单元格表格 A33。v5 全套
+  A7–A33 **26/26 通过**，主案例 09 `FINALIZE_SUCCESS`（8/8、lint 12/12、0 violations、0 evidence issues）。
 - 已知边界：字体度量依赖本机字体文件，容器字体不同则回退并记录，误差阈值放宽到 15%；
-  行高模型按标准 Office 母版校准（1.20×字号，段前 20% 行高 + 段后 6pt），自定义母版间距未解析，
-  由实测与修复循环兜底；修复循环实现 R1/R3，R2 换布局在规划期选择；图片越界检查需 PyMuPDF，
-  缺失时跳过并记录；pptx_min 兜底无备注/继承且 cover 退化为 contain（如实记录）。
+  LibreOffice 行高已在 Windows 26.8 校准（1.20×字号），Linux 容器版本与字体集仍可能不同；
+  修复循环实现 R1/R2/R3；表格不支持与图同页（记 deviation），多行表头/合并单元格字号行高为估算；
+  题注裁切为启发式（needs_review）；背景渐变/图片以均值与 p10/p90 样本近似；
+  图片越界检查需 PyMuPDF，缺失时 pypdf 回退；pptx_min 兜底无备注/继承、表格退化为文本。

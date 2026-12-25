@@ -1,5 +1,72 @@
 # CHANGE_LOG.md — 版本记录
 
+## v5.0.0（2026-12-25，本地五项边界补强；未提交平台、未推送 GitHub）
+
+按用户确认的五步顺序实现并本地验证，不新增平台提交：
+
+1. **真实 LibreOffice 行高校准**：安装 Windows LibreOffice 26.8.4.1，`calibrate_soffice.py`
+   用真实 soffice 渲染 6 页校准 deck + `pdftotext -bbox` 实测：14/18/20/24pt 行距因子均为
+   **1.20×字号**；4 行段落预测跨度 0.90in = 实测 0.90in；段落 pitch 模型 31.92pt vs 实测 31.2pt
+   （模型偏保守 2.3%）；0 render violations。新增 A30 真实 soffice 测试（engine/页数/0 violations/
+   线跨度容差），05 增加 `SOFFICE_BIN` 与每输出目录独立 `-env:UserInstallation` profile 避免锁冲突；
+   数据与 Linux 残余风险写入 `references/CALIBRATION.md`。
+2. **base-Agent 对照评测工具与预注册规则**：`tests/compare_agents.py`（仓库 `tests/`；本地副本
+   `bohrium/local-test/compare_agents.py`）支持读取成对运行目录、递归定位产物、输出 JSON/Markdown、
+   重复运行 median/IQR，并通过合成自测（SELFTEST_OK；仅验证管线）。`AGENT_BENCHMARK.md` 预注册
+   同模型/同工具/同预算/≥3 次重复协议与 85 分自动 + 15 分盲评 rubric；本地无 base Agent API，
+   未伪造 base 分数，naive baseline 不冒充 base Agent。
+3. **矢量/扫描图题注裁切回退**：02 解析 `pdftotext -bbox` 文字行定位 `Fig./Figure/图 N` 题注，
+   从 150dpi 整页 PNG 裁切题注上方区域；记录 `source=page_crop`、`bbox_source=caption_anchor`、
+   `needs_review=true`/`confidence=0.5`；整页图片（>75% 页面）记入 `full_page_images` 并从 figures
+   排除；已有真实图片的页面跳过裁切；A31 用纯矢量 PDF（matplotlib vector）与全页栅格+文字混合 PDF
+   验证裁切文件与排除逻辑。
+4. **渐变/图片/版式级背景解析**：`common.read_theme_and_bg` 支持 solid/scheme/bgRef、gradFill
+   （stops + 均值）、blipFill（图片均值 + 亮度 p10/p90 样本）与 master→layout→slide 层次；
+   04 按每页版式背景生成颜色（按全部样本最坏对比度选择候选字色），07 lint 按逐页背景核对对比度；
+   python-pptx 保存会丢失 gradient/image 背景，新增 `restore_template_backgrounds` 在保存后回填
+   master/layout `<p:bg>`、图片关系与媒体（并补 png content type）；A32 验证三种背景模板均
+   `build/lint` 通过且标题用白字、对比度通过。
+5. **复杂表格**：`pptxlib.add_table` 支持二维 `headers`（多行表头）、`merges` 合并单元格
+   （先 merge 后填字）、`align`、`font_size`；04 按列宽/文本长度迭代估算字号（8–16pt）与行高，
+   超框记 `table_may_overflow`；06 展平多行表头做数字证据；`pptx_min` 兼容新参数并退化为文本；
+   A33 验证 2 行表头 + 水平合并（`is_merge_origin`/`is_spanned`）、0 violations 与证据映射。
+
+**验证**：v5 套件 A7–A33 共 **26/26 通过**；主案例 09 重跑 `FINALIZE_SUCCESS`（8/8 页、
+lint 12/12、0 violations、0 evidence issues、12.6s）。真实 base-Agent 对照与 Linux 容器
+LibreOffice/字体仍属未验证边界；未提交平台、未推送 GitHub。
+
+## v4.0.0（2026-12-21，本地聚焦改进；未提交平台、未推送 GitHub）
+
+基于 v3 平台 71.0（partial，attempt 172242）低于 v2 72.0 的复盘，v4 不加新框架，只做减负与误伤修复：
+
+- **SKILL 入口瘦身**：`SKILL.md` 25.2 KB / 341 行 → **8.9 KB / 137 行**；默认只保留一条路径
+  （盘点 → 写 mainline/deck_spec → `09_finalize.py` → 按 result 修 spec 重跑），分步调试/旧流程移到
+  `references/STEPWISE.md` 按需阅读；硬规则、异常速查、交付自查保留。目标：降低 Agent 指令负担与
+  请求数，减少“读 25KB 再试错”的风险。
+- **版式安全系数**：`layout_planner.py` 新增 `FIT_RATIO=0.92`（标题/正文适配由 98%/100% 改为 92%），
+  为 LibreOffice/字体替换可能带来的 3–5% 行高差留余量；本地 PowerPoint 仍通过全部测试。
+- **最大页数下先紧凑再放弃**：`08_repair_loop.py` 在 `slide_count` 硬上限处新增 `R2-COMPACT`：
+  正常地板 14/12/12pt 仍溢出且不能再拆页时，先允许该页按紧凑地板 11/10/10pt 重排（04 对应
+  `compact` 分支，`build_log.fit.compact=true`），仍溢出才 `R-UNRESOLVED`；不丢内容、不越页数。
+- **证据检查分层（减少假阴性）**：
+  - `06` 支持页码变体 `pp.3-4`、`p.1, p.4`、`第3-4页`、`p.3–4` 等（逗号/范围列表）；
+  - 页面文本不完整/过短（`page_reliable=false`，旧 preview 或扫描页）时，页级数字缺失从 issue
+    降为 **warning**（写入 `checks.warnings` 与 `src_checks.numbers_missing_warned`）；
+  - claim 文本覆盖率低（weak_text）改为 warning，不再单独把 status 压成 partial；
+  - `09_finalize` result.json 新增 `evidence_warnings` 与 `evidence_warning_details`（不阻断 success）。
+- **原生可编辑表格（v4）**：`deck_spec` 新增 `table: {headers, rows, src, col_widths}`；`04` 用
+  python-pptx 生成原生表格（表头用模板 `accent1`，正文用主题背景/文字色，按行数/高度自动 8–13pt），
+  表格占用内容区，可与 bullet 共存；`pptx_min` 退化为文本并记 `table_simplified_to_text`；
+  `06` 将表格单元格作为 claim 做全文数字核对与页级数字核对（`slides[].table` 记录），
+  `SKILL.md` 给出示例并建议表格页不配图。
+- **旧 deck 适配**：`04b_deck_adapt.py` 现在保留 title/subtitle 占位符文本，并把同一页多张图片写入
+  `figures[]`（单图仍用 `figure`），避免旧 deck 多图只取第一张。
+- **测试**：v4 套件 A7–A29 共 **22/22 通过**（v3 19 项全回归 + A27 原生表格/表格数字证据 +
+  A28 页码范围与不可靠页 warning 降级 + A29 旧 deck subtitle/多图适配）。本地主案例 09 仍
+  `FINALIZE_SUCCESS`（8/8 页、lint 12/12、0 violations、0 evidence issues）。
+- 仍未做/未验证：真实 LibreOffice 行高校准（本机无 LibreOffice）、矢量/扫描图回退、
+  真实基础 Agent 对照实验；这些留待平台/真实案例验证，不以本地 mock 代替。
+
 ## v3.0.0（P0 补强 + P1 图抽取回退/字体探针 + P2 仓库生态；已提交 attempt 172242）
 
 新增脚本：

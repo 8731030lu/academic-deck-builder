@@ -157,6 +157,18 @@ def _pypdf_image_placements(page_obj, reader):
 all_text = []
 for n in range(1, page_count + 1):
     page = {"n": n, "chars": 0, "text_preview": "", "images": []}
+    if pypdf_reader is not None:
+        try:
+            mb = pypdf_reader.pages[n - 1].mediabox
+            page["w_pt"], page["h_pt"] = round(float(mb.width), 2), round(float(mb.height), 2)
+        except Exception:
+            pass
+    elif fitz_doc is not None:
+        try:
+            rct = fitz_doc[n - 1].rect
+            page["w_pt"], page["h_pt"] = round(float(rct.width), 2), round(float(rct.height), 2)
+        except Exception:
+            pass
     text = ""
     if pdftotext_bin:
         code, out, _ = run([pdftotext_bin, "-f", str(n), "-l", str(n), "-layout", PDF, "-"], timeout=120)
@@ -244,7 +256,9 @@ for n in range(1, page_count + 1):
 report["full_text"] = "\n".join(all_text)
 
 # ---- figure inventory -----------------------------------------------------
+full_page_imgs = []
 for p in report["pages"]:
+    page_area = float(p.get("w_pt") or 612.0) * float(p.get("h_pt") or 792.0)
     for i, im in enumerate(p["images"]):
         if im.get("source") == "pypdf":
             bw = round(im.get("x1", 0) - im.get("x", 0), 1)
@@ -256,6 +270,14 @@ for p in report["pages"]:
             include = im.get("no_bbox") or (im.get("w", 0) >= 150 and im.get("h", 0) >= 150)
             size_pt = [im.get("w"), im.get("h")]
             bbox = None if im.get("no_bbox") else [im["x"], im["y"], im["x1"], im["y1"]]
+        if include and bbox:
+            area_ratio = max(0.0, (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])) / page_area
+            if area_ratio > 0.75:
+                # A full-page image is a scanned/background page, not a figure:
+                # keep it out of figures[] so caption-anchored page cropping can run.
+                full_page_imgs.append({"page": p["n"], "bbox": bbox,
+                                       "file": im.get("file"), "area_ratio": round(area_ratio, 3)})
+                include = False
         if include:
             report["figures"].append({
                 "page": p["n"], "img": i, "xref": im.get("xref"),
@@ -265,6 +287,8 @@ for p in report["pages"]:
                 "source": im.get("source", "pymupdf"),
                 "bbox_source": im.get("bbox_source", "pymupdf" if bbox else None),
             })
+if full_page_imgs:
+    report["full_page_images"] = full_page_imgs
 
 # ---- extract embedded images ----------------------------------------------
 saved = 0
@@ -300,6 +324,153 @@ elif pypdf_seen_hash:
     saved = len(set(pypdf_seen_hash.values()))
 report["figures_dir"] = fig_dir
 report["figures_saved"] = saved
+
+# ---- caption-anchored page crops (vector / scanned / no-image figures) ------
+# When a page has a Fig./图 caption but no extracted image figure (vector plots
+# or scanned pages), crop the region above the caption from a 150-dpi page PNG.
+# Heuristic with explicit confidence/needs_review; never overwrites real bboxes.
+CAP_RE = re.compile(r"(?:Fig(?:ure)?\.?\s*(\d+)|图\s*(\d+))", re.I)
+
+
+def _bbox_pages_from_xml(xml):
+    out = []
+    for pm in re.finditer(r"<page\b([^>]*)>(.*?)</page>", xml, re.S):
+        attrs, body = pm.group(1), pm.group(2)
+        wm = re.search(r'width="([0-9.]+)"', attrs)
+        hm = re.search(r'height="([0-9.]+)"', attrs)
+        words = []
+        for wm2 in re.finditer(r"<word\b([^>]*)>(.*?)</word>", body, re.S):
+            a, txt = wm2.group(1), wm2.group(2)
+            mv = re.search(r'xMin="([0-9.]+)"\s+yMin="([0-9.]+)"\s+xMax="([0-9.]+)"\s+yMax="([0-9.]+)"', a)
+            if not mv:
+                continue
+            words.append((float(mv.group(1)), float(mv.group(2)), float(mv.group(3)),
+                          float(mv.group(4)), txt))
+        out.append({"w": float(wm.group(1)) if wm else 0.0,
+                    "h": float(hm.group(1)) if hm else 0.0, "words": words})
+    return out
+
+
+def _cluster_lines(words):
+    lines = []
+    for w in sorted(words, key=lambda x: (x[1], x[0])):
+        if not lines or abs(w[1] - lines[-1]["y0"]) > 4.0:
+            lines.append({"y0": w[1], "y1": w[3], "words": [w]})
+        else:
+            ln = lines[-1]
+            ln["words"].append(w)
+            ln["y0"] = min(ln["y0"], w[1])
+            ln["y1"] = max(ln["y1"], w[3])
+    for ln in lines:
+        ln["x0"] = min(w[0] for w in ln["words"])
+        ln["x1"] = max(w[2] for w in ln["words"])
+        ln["text"] = " ".join(w[4] for w in ln["words"])
+    return lines
+
+
+def _caption_crops():
+    if not (pdftotext_bin and pdftoppm_bin):
+        return 0
+    code, xml, _ = run([pdftotext_bin, "-bbox", "-enc", "UTF-8", PDF, "-"], timeout=300)
+    if code != 0 or not xml:
+        return 0
+    pages = _bbox_pages_from_xml(xml)
+    # pages that already have a real non-fullpage figure are skipped
+    covered_pages = set()
+    for f in report["figures"]:
+        if f.get("bbox") and f.get("page"):
+            covered_pages.add(f["page"])
+    added = 0
+    try:
+        from PIL import Image
+    except Exception:
+        return 0
+    for pno, pg in enumerate(pages, start=1):
+        if pno in covered_pages:
+            continue
+        W, H = pg["w"], pg["h"]
+        if W <= 0 or H <= 0:
+            continue
+        lines = _cluster_lines(pg["words"])
+        caps = [ln for ln in lines if CAP_RE.search(ln["text"])]
+        if not caps:
+            continue
+        tmp_base = os.path.join(fig_dir, "_crop_p%02d" % pno)
+        rc, _o, _e = run([pdftoppm_bin, "-f", str(pno), "-l", str(pno), "-singlefile",
+                          "-png", "-r", "150", PDF, tmp_base], timeout=180)
+        png_path = tmp_base + ".png"
+        if rc != 0 or not os.path.exists(png_path):
+            continue
+        try:
+            im = Image.open(png_path).convert("RGB")
+            sx, sy = im.width / float(W), im.height / float(H)
+        except Exception:
+            continue
+        for cap in caps[:2]:
+            m = CAP_RE.search(cap["text"])
+            if not m:
+                continue
+            refnum = m.group(1) or m.group(2)
+            cap_y0 = cap["y0"]
+            # column bounds from caption extent, padded; full width for wide captions
+            x0 = max(0.03 * W, cap["x0"] - 8)
+            x1 = min(0.97 * W, cap["x1"] + 8)
+            if x1 - x0 < 0.25 * W:
+                x0, x1 = 0.05 * W, 0.95 * W
+            # find the last dense text line above the caption (body text, not axis ticks)
+            dense = []
+            for ln in lines:
+                if ln["y1"] >= cap_y0 - 12:
+                    continue
+                cx = 0.5 * (ln["x0"] + ln["x1"])
+                if cx < x0 or cx > x1:
+                    continue
+                txt = ln["text"].strip()
+                if len(ln["words"]) >= 4 or len(txt) >= 24:
+                    dense.append(ln)
+            if dense:
+                top = min(dense[-1]["y1"] + 6, cap_y0 - 12)
+            else:
+                top = max(0.04 * H, cap_y0 - 0.50 * H)
+            bottom = max(top + 24, cap_y0 - 5)
+            if (cap_y0 - top) < 0.12 * H:
+                top = max(0.04 * H, cap_y0 - 0.45 * H)
+            # crop
+            l = int(max(0, x0 * sx))
+            r = int(min(im.width, x1 * sx))
+            t = int(max(0, top * sy))
+            b = int(min(im.height, bottom * sy))
+            if r - l < 60 or b - t < 40:
+                continue
+            crop = im.crop((l, t, r, b))
+            fname = "fig-p%02d-crop-fig%s.png" % (pno, re.sub(r"\D", "", refnum) or "x")
+            fpath = os.path.join(fig_dir, fname)
+            crop.save(fpath, format="PNG")
+            report["figures"].append({
+                "page": pno, "img": len(report["figures"]), "xref": None,
+                "bbox": [round(x0, 1), round(top, 1), round(x1, 1), round(bottom, 1)],
+                "size_pt": [round(x1 - x0, 1), round(bottom - top, 1)],
+                "px": [crop.width, crop.height], "file": fname,
+                "source": "page_crop", "bbox_source": "caption_anchor",
+                "ref": "Fig. %s" % refnum, "caption": cap["text"][:120],
+                "confidence": 0.5, "needs_review": True,
+            })
+            added += 1
+    try:
+        for fn in os.listdir(fig_dir):
+            if fn.startswith("_crop_p") and fn.endswith(".png"):
+                os.remove(os.path.join(fig_dir, fn))
+    except Exception:
+        pass
+    return added
+
+
+_crop_saved = _caption_crops()
+if _crop_saved:
+    base = report.get("figure_extraction") or "none"
+    report["figure_extraction"] = "page_crop" if base == "none" else (base + "+page_crop")
+    report["figures_saved"] = saved + _crop_saved
+    report["caption_crops"] = _crop_saved
 
 # ---- page previews --------------------------------------------------------
 if pdftoppm_bin and not NO_PREVIEWS:

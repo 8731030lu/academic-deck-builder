@@ -26,7 +26,7 @@ import layout_metrics  # noqa: E402
 import layout_planner  # noqa: E402
 import pptxlib  # noqa: E402
 from common import (load_json, save_json, read_theme_and_bg, rgb_to_hex,  # noqa: E402
-                    rel_luminance, contrast_ratio, hex_to_rgb)
+                    rel_luminance, contrast_ratio, hex_to_rgb, restore_template_backgrounds)
 
 SPEC_PATH = sys.argv[1]
 TEMPLATE = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -137,29 +137,56 @@ scheme = dict(theme_colors or {})
 for _k, _v in (tpl_bg_info.get("scheme") or {}).items():
     scheme.setdefault(_k, _v)
 BG_RGB = tpl_bg_info.get("background_rgb") or (255, 255, 255)
+
+
+def make_colors(bg_info):
+    """Theme-aware colors for a given background (solid/gradient/image)."""
+    bg_rgb = (bg_info or {}).get("rgb") or (bg_info or {}).get("background_rgb") or (255, 255, 255)
+    samples = (bg_info or {}).get("sample_rgbs") or [bg_rgb]
+    dark = rel_luminance(bg_rgb) < 0.40
+    cand = [scheme.get("lt1") if dark else scheme.get("dk1")]
+    cand += ["FFFFFF" if dark else "1F1F1F", "1F1F1F" if dark else "FFFFFF"]
+    valid = []
+    for c in cand:
+        if _hex_ok(c) and c.upper() not in valid:
+            valid.append(c.upper())
+    if not valid:
+        valid = ["FFFFFF" if dark else "1F1F1F"]
+    best = valid[0]
+    best_min = -1.0
+    for c in valid:
+        try:
+            rgb = hex_to_rgb(c)
+            mn = min(contrast_ratio(rgb, s) for s in samples)
+        except Exception:
+            mn = 0.0
+        if mn > best_min:
+            best_min, best = mn, c
+    text = best
+    muted = "D9D9D9" if dark else "595959"
+    sub = "E7E6E6" if dark else "404040"
+    accent = scheme.get("accent1") if _hex_ok(scheme.get("accent1")) else "4472C4"
+    cols = {
+        "dk1": text, "title": text, "body": text, "subtitle": sub,
+        "footer": muted, "caption": muted, "accent": accent,
+        "background": rgb_to_hex(bg_rgb),
+    }
+    for k in ("dk1", "title", "body", "subtitle", "footer", "caption", "accent", "background"):
+        if not _hex_ok(cols.get(k)):
+            cols[k] = {"background": "FFFFFF", "accent": "4472C4"}.get(k, "1F1F1F")
+    return cols
+
+
+BASE_COLORS = make_colors(tpl_bg_info)
+COLORS = dict(BASE_COLORS)
 _DARK = rel_luminance(BG_RGB) < 0.40
-_TEXT = scheme.get("lt1") if _DARK else scheme.get("dk1")
-if not _hex_ok(_TEXT):
-    _TEXT = "FFFFFF" if _DARK else "1F1F1F"
-if contrast_ratio(hex_to_rgb(_TEXT), BG_RGB) < 4.5:
-    _TEXT = "FFFFFF" if _DARK else "1F1F1F"
-_MUTED = "D9D9D9" if _DARK else "595959"
-_SUB = "E7E6E6" if _DARK else "404040"
-ACCENT = scheme.get("accent1") if _hex_ok(scheme.get("accent1")) else "4472C4"
-COLORS = {
-    "dk1": _TEXT, "title": _TEXT, "body": _TEXT, "subtitle": _SUB,
-    "footer": _MUTED, "caption": _MUTED, "accent": ACCENT,
-    "background": rgb_to_hex(BG_RGB),
-}
-for _k in ("dk1", "title", "body", "subtitle", "footer", "caption", "accent", "background"):
-    if not _hex_ok(COLORS.get(_k)):
-        COLORS[_k] = {"background": "FFFFFF", "accent": "4472C4"}.get(_k, "1F1F1F")
 
 SIZES = {
     "title": int(meta.get("title_size", 28)),
     "body": list(meta.get("body_sizes", [18, 16, 14])),
 }
-FLOORS = {"title": layout_planner.TITLE_FLOOR, "body": list(layout_planner.BODY_FLOORS)}
+FLOORS = {"title": layout_planner.TITLE_FLOOR, "body": list(layout_planner.BODY_FLOORS),
+          "body_compact": list(layout_planner.COMPACT_BODY_FLOORS)}
 
 FOOTER_ON = meta.get("footer_on", True)
 PAGE_NUM_ON = meta.get("page_num_on", True)
@@ -259,8 +286,13 @@ log = {
     "fonts": FONTS,
     "font_substitutions": FONT_SUBS,
     "metrics_engine": engine.info(),
-    "colors": COLORS,
-    "background": {"hex": COLORS["background"], "source": tpl_bg_info.get("background_source"),
+    "colors": BASE_COLORS,
+    "background": {"hex": BASE_COLORS["background"], "source": tpl_bg_info.get("background_source"),
+                   "kind": tpl_bg_info.get("background_kind"),
+                   "stops": tpl_bg_info.get("stops"),
+                   "sample_rgbs": [rgb_to_hex(c) for c in (tpl_bg_info.get("sample_rgbs") or [])],
+                   "layout_backgrounds": {k: v.get("hex") for k, v in (tpl_bg_info.get("layouts") or {}).items()
+                                          if v.get("source") != tpl_bg_info.get("background_source")},
                    "dark_follow_lt1": bool(_DARK)},
     "sizes": SIZES,
     "floors": FLOORS,
@@ -283,11 +315,23 @@ for idx, ss in enumerate(slides_spec):
     lay, reason = pick_layout(deck.layouts, role, ss.get("layout"))
     lay_idx = lay["idx"] if lay else 0
     slide = deck.add_slide(lay_idx)
+    lay_name = lay["name"] if lay else None
+    lay_bg = (tpl_bg_info.get("layouts") or {}).get(lay_name) if lay_name else None
+    if lay_bg and (rgb_to_hex(lay_bg.get("rgb") or (255, 255, 255)) or "FFFFFF") != BASE_COLORS["background"]:
+        COLORS = make_colors(lay_bg)
+        _sbg = {"hex": COLORS["background"], "source": lay_bg.get("source"),
+                "kind": lay_bg.get("kind"), "layout_override": True}
+    else:
+        COLORS = dict(BASE_COLORS)
+        _sbg = {"hex": COLORS["background"], "source": tpl_bg_info.get("background_source"),
+                "kind": tpl_bg_info.get("background_kind"), "layout_override": False}
     rec = {
         "id": sid, "role": role,
         "layout": {"idx": lay_idx, "name": lay["name"] if lay else None},
         "layout_reason": reason,
         "master": slide.master_name(),
+        "background": _sbg,
+        "colors": dict(COLORS),
         "deviations": [],
         "decisions": {},
         "fit": {},
@@ -338,7 +382,20 @@ for idx, ss in enumerate(slides_spec):
                               [{"text": line, "bullet": False}], 14, COLORS["footer"],
                               FONTS["body_latin"], FONTS["body_ea"], name="AuthorLine")
 
-    # ---- body (G1: real font metrics) ------------------------------------
+    # ---- table region + body (G1: real font metrics) ----------------------
+    table_spec = ss.get("table") if isinstance(ss.get("table"), dict) else None
+    content_top, content_bottom = 1.45, deck.h_in - 0.95
+    table_region = None
+    if table_spec is not None and role not in ("title", "blank"):
+        if figs:
+            rec["deviations"].append("table_skipped_with_figures")
+            table_spec = None
+        elif bullets:
+            th_room = min(3.0, max(1.4, (content_bottom - content_top) * 0.50))
+            table_region = (0.55, content_bottom - th_room, deck.w_in - 1.1, th_room)
+        else:
+            th_room = min(4.6, max(1.8, content_bottom - content_top))
+            table_region = (0.55, content_top, deck.w_in - 1.1, th_room)
     if bullets and role not in ("title", "blank"):
         sizes_in = list(ss.get("body_sizes") or SIZES["body"])
         sh = slide.set_body(bullets, sizes=sizes_in, color=COLORS["body"],
@@ -359,7 +416,17 @@ for idx, ss in enumerate(slides_spec):
                 bw = target_w
                 if sh is not None and slide.resize_ph("body", w_in=bw) is not None:
                     rec["deviations"].append("body_ph_resized_to_%.2fin_for_figure" % bw)
-        bplan = layout_planner.plan_body(engine, bullets, bw, bh, FONTS, sizes_in, FLOORS["body"])
+        if table_region is not None:
+            # reserve the lower band for a native table, keeping the body above it
+            new_bh = max(1.0, table_region[1] - by - 0.15)
+            bh = min(bh, new_bh)
+            if sh is not None:
+                try:
+                    slide.resize_ph("body", h_in=bh)
+                except Exception:
+                    pass
+        sl_floors = FLOORS["body_compact"] if ss.get("compact") else FLOORS["body"]
+        bplan = layout_planner.plan_body(engine, bullets, bw, bh, FONTS, sizes_in, sl_floors)
         body_sizes = bplan["sizes"]
         rec["decisions"]["body"] = bplan["rule"]
         if bplan.get("shrunk_from"):
@@ -375,7 +442,11 @@ for idx, ss in enumerate(slides_spec):
             "est_h_in": bplan["est_h_in"], "overflow": bplan["overflow"],
             "sizes": body_sizes, "shrunk_from": bplan.get("shrunk_from"),
             "rule": bplan["rule"], "paragraphs": bplan["paragraphs"],
+            "compact": bool(ss.get("compact")), "fit_ratio": bplan.get("fit_ratio"),
         }
+        if table_region is not None:
+            table_region = (table_region[0], round(by + bh + 0.15, 3),
+                            table_region[2], max(1.2, round(content_bottom - (by + bh + 0.15), 3)))
         if sh is None:
             paras = [{"text": b.get("text", ""), "level": b.get("level", 0), "bold": b.get("bold", False)}
                      for b in bullets]
@@ -383,6 +454,64 @@ for idx, ss in enumerate(slides_spec):
                               FONTS["body_latin"], FONTS["body_ea"], name="Body")
     else:
         rec["body_ph_used"] = None
+
+    # ---- native table (v4; v5 multi-row headers + merges + fit) ------------
+    if table_spec is not None and table_region is not None:
+        raw_h = table_spec.get("headers") or []
+        if raw_h and isinstance(raw_h[0], (list, tuple)):
+            hrows = [[str(c) for c in r] for r in raw_h]
+        elif raw_h:
+            hrows = [[str(c) for c in raw_h]]
+        else:
+            hrows = []
+        rows = [[str(c) for c in r] for r in (table_spec.get("rows") or []) if isinstance(r, list)]
+        all_rows = hrows + rows
+        tx, ty, tw, th = table_region
+        ncols = max([len(r) for r in all_rows] + [1])
+        nrows = len(all_rows)
+        raw_cw = table_spec.get("col_widths")
+        if isinstance(raw_cw, (list, tuple)) and len(raw_cw) == ncols:
+            _tot = sum(max(0.01, float(v)) for v in raw_cw) or 1.0
+            col_w_in = [tw * max(0.01, float(v)) / _tot for v in raw_cw]
+        else:
+            col_w_in = [tw / float(ncols)] * ncols
+        base_size = max(8, min(16, int(table_spec.get("font_size") or 13)))
+        size_pt = base_size
+        est_h = 0.0
+        for _sz in range(base_size, 7, -1):
+            total_h = 0.0
+            for ri, rowv in enumerate(all_rows):
+                row_lines = 1
+                for ci in range(ncols):
+                    txt = rowv[ci] if ci < len(rowv) else ""
+                    cpl = max(2, int(col_w_in[ci] * 72.0 / max(1.0, _sz * 0.58)))
+                    row_lines = max(row_lines, -(-max(1, len(txt)) // cpl))
+                total_h += max(0.24, row_lines * _sz * 1.20 / 72.0 + 0.08)
+            est_h = total_h
+            size_pt = _sz
+            if total_h <= th * 0.97:
+                break
+        try:
+            slide.add_table(hrows if len(hrows) > 1 else (hrows[0] if hrows else []), rows,
+                            tx, ty, tw, th, size_pt=size_pt, font_size=size_pt,
+                            color=COLORS["body"], accent=COLORS["accent"], bg=COLORS["background"],
+                            latin=FONTS["body_latin"], ea=FONTS["body_ea"],
+                            col_widths=table_spec.get("col_widths"),
+                            merges=table_spec.get("merges"), align=table_spec.get("align"))
+            rec["table"] = {"rows": len(rows), "header_rows": len(hrows), "cols": ncols,
+                            "headers": hrows, "size_pt": size_pt,
+                            "merges": len(table_spec.get("merges") or []),
+                            "est_h_in": round(est_h, 2), "src": table_spec.get("src"),
+                            "region_in": [round(tx, 2), round(ty, 2), round(tw, 2), round(th, 2)],
+                            "native": deck.backend != "pptx_min"}
+            if est_h > th * 1.02:
+                rec["deviations"].append("table_may_overflow:est=%.2fin>box=%.2fin" % (est_h, th))
+            rec["decisions"]["table"] = "native" if deck.backend != "pptx_min" else "text_fallback"
+            if deck.backend == "pptx_min":
+                rec["deviations"].append("table_simplified_to_text")
+        except Exception as exc:
+            rec["deviations"].append("table_build_failed:%s" % str(exc)[:80])
+            rec["decisions"]["table"] = "failed"
 
     # ---- figures: single or multi grid (G3: cover crop) -------------------
     used_pic_ph = False
@@ -480,6 +609,11 @@ for idx, ss in enumerate(slides_spec):
 
 # ---- save + verify ------------------------------------------------------------
 deck.save(OUT_PPTX)
+if deck.backend == "python-pptx" and TEMPLATE and os.path.exists(TEMPLATE):
+    try:
+        restore_template_backgrounds(TEMPLATE, OUT_PPTX)
+    except Exception:
+        pass
 if hasattr(pptxlib, "normalize_zip"):
     try:
         pptxlib.normalize_zip(OUT_PPTX)

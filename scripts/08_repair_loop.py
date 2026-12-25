@@ -8,12 +8,16 @@ Usage:
 State machine (recorded per round in repair_log.json):
   R1-SHRINK   body text violates/margin-overflows and sizes above floor
               -> per-slide body_sizes lowered by 2pt (never below 14/12/12)
+  R2-COMPACT  at the normal floor AND at the hard slide-count ceiling: allow a
+              compact body floor (11/10/10pt) for that slide before giving up;
+              content is preserved, only typography is tightened
   R3-SPLIT    still violating at the floor with >1 bullet (or overflow_remains)
               -> split bullets in half into two slides (order preserved,
                  second title gets '（续）', figure stays with the first part)
-  R-UNRESOLVED single bullet at the floor still violates, or the hard slide-count
-              ceiling (--max-slides / case.json slide_count) would be exceeded
-              -> recorded honestly, no silent pass and no page-count violation
+  R-UNRESOLVED single bullet at the compact floor still violates, or the hard
+              slide-count ceiling (--max-slides / case.json slide_count) would
+              be exceeded -> recorded honestly, no silent pass and no page-count
+              violation
   Non-layout violations (text_missing / empty_page / image_out_of_page) do not
   trigger text shrink or splitting; they stop the loop as unresolved.
 Skips repair when the renderer is unavailable (report stays honest).
@@ -31,6 +35,7 @@ if _THIS not in sys.path:
     sys.path.insert(0, _THIS)
 
 from common import load_json, save_json  # noqa: E402
+from layout_planner import COMPACT_BODY_FLOORS  # noqa: E402
 
 SPEC = sys.argv[1]
 TEMPLATE = sys.argv[2]
@@ -189,17 +194,30 @@ for rnd in range(MAX_ROUNDS + 1):
         bl = next((b for b in build_log.get("slides", []) if b.get("id") == sid), {}) or {}
         sizes = (bl.get("fit") or {}).get("sizes") or s.get("body_sizes") or [18, 16, 14]
         bullets = s.get("bullets") or []
-        can_shrink = any(int(sizes[i]) > FLOORS[min(i, len(FLOORS) - 1)] for i in range(len(sizes)))
+        at_max = MAX_SLIDES is not None and len(spec["slides"]) + 1 > MAX_SLIDES
+        sl_floors = COMPACT_BODY_FLOORS if s.get("compact") else FLOORS
+        can_shrink = any(int(sizes[i]) > sl_floors[min(i, len(sl_floors) - 1)] for i in range(len(sizes)))
         if can_shrink and bullets:
-            new_sizes = [max(FLOORS[min(i, len(FLOORS) - 1)], int(sizes[i]) - 2) for i in range(len(sizes))]
+            new_sizes = [max(sl_floors[min(i, len(sl_floors) - 1)], int(sizes[i]) - 2) for i in range(len(sizes))]
             s2 = copy.deepcopy(s)
             s2["body_sizes"] = new_sizes
             new_slides.append(s2)
             changed = True
             round_rec["actions"].append({"rule": "R1-SHRINK", "slide": sid,
-                                         "before": sizes, "after": new_sizes})
+                                         "before": sizes, "after": new_sizes,
+                                         "compact": bool(s.get("compact"))})
+        elif bullets and at_max and not s.get("compact"):
+            # Never drop content and never exceed the ceiling: tighten typography
+            # to the compact floor first, then mark unresolved if still overflowing.
+            s2 = copy.deepcopy(s)
+            s2["compact"] = True
+            new_slides.append(s2)
+            changed = True
+            round_rec["actions"].append({"rule": "R2-COMPACT", "slide": sid,
+                                         "reason": "max_slides_reached; allow body floor 11/10/10pt",
+                                         "before": sizes})
         elif len(bullets) > 1:
-            if MAX_SLIDES is not None and len(spec["slides"]) + 1 > MAX_SLIDES:
+            if at_max:
                 round_rec["actions"].append({
                     "rule": "R-UNRESOLVED", "slide": sid,
                     "reason": "max_slides_reached (slide_count=%d); split would violate hard limit" % MAX_SLIDES})

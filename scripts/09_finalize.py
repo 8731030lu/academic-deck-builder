@@ -190,6 +190,7 @@ for fs in build_log.get("font_substitutions") or []:
 lint_summary = cons.get("summary") or {}
 lint_failed_ids = [c.get("id") for c in (cons.get("checks") or []) if not c.get("passed")]
 ev_issues = ((ev.get("checks") or {}).get("issues")) or []
+ev_warnings = ((ev.get("checks") or {}).get("warnings")) or []
 render_violations = rrep.get("violations") or []
 repair_status = repair_log.get("status") or "unknown"
 
@@ -281,6 +282,8 @@ result = {
         "lint_total": lint_summary.get("total"),
         "lint_failed": lint_failed_ids,
         "evidence_issues": len(ev_issues),
+        "evidence_warnings": len(ev_warnings),
+        "evidence_warning_details": ev_warnings[:10],
         "source_checks": ev.get("src_checks"),
         "figures_used": figures_used,
         "deviations": deviations,

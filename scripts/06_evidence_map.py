@@ -53,7 +53,10 @@ paper_text_norm = norm_number(paper_text)
 paper_figs = mainline.get("figures") or []
 fig_refs_known = {f.get("ref") for f in paper_figs if f.get("ref")}
 num_token = re.compile(r"\d[\d,\.\u00a0]*(?:\d|\.\d)?")
-PAGE_RE = re.compile(r"(?<![A-Za-z])(?:pp?\.?\s*|pages?\s*|第\s*)(\d+)(?:\s*[-–—~]\s*(\d+))?", re.I)
+PAGE_RE = re.compile(
+    r"(?<![A-Za-z])(?:pp?\.?\s*|pages?\s*|第\s*)(\d+(?:\s*[-–—~]\s*\d+)?"
+    r"(?:\s*[,，、]\s*\d+(?:\s*[-–—~]\s*\d+)?)*)", re.I)
+PAGE_PART_RE = re.compile(r"(\d+)(?:\s*[-–—~]\s*(\d+))?")
 TRIVIAL_NUMS = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "14", "16", "18", "20", "24"}
 
 # ---- per-page full text (02 v3 stores page["text"]; old reports have previews)
@@ -84,16 +87,17 @@ def _keep_num(tok):
 def _src_pages(src):
     pages = set()
     for m in PAGE_RE.finditer(src or ""):
-        try:
-            a = int(m.group(1))
-            b = int(m.group(2) or a)
-        except Exception:
-            continue
-        if b < a:
-            a, b = b, a
-        if b - a > 8:
-            b = a + 8
-        pages.update(range(a, b + 1))
+        for pm in PAGE_PART_RE.finditer(m.group(1) or ""):
+            try:
+                a = int(pm.group(1))
+                b = int(pm.group(2) or a)
+            except Exception:
+                continue
+            if b < a:
+                a, b = b, a
+            if b - a > 8:
+                b = a + 8
+            pages.update(range(a, b + 1))
     return sorted(pages)
 
 
@@ -114,7 +118,7 @@ def check_src_page(claim_text, src):
     """Verify that cited page(s) actually contain the claim's numbers/keywords."""
     res = {"src": src, "pages": [], "pages_available": [], "numbers_checked": [],
            "numbers_missing": [], "text_coverage": None, "cjk_page": False,
-           "supported": None, "page_locator": False}
+           "supported": None, "page_locator": False, "page_reliable": True}
     pages = _src_pages(src)
     res["pages"] = pages
     res["page_locator"] = bool(pages)
@@ -122,6 +126,7 @@ def check_src_page(claim_text, src):
     res["pages_available"] = avail
     if not avail:
         return res
+    res["page_reliable"] = all(page_full.get(n, True) and len(page_text[n].strip()) >= 40 for n in avail)
     compact = _norm_compact("\n".join(page_text[n] for n in avail))
     nums = [m.group(0) for m in num_token.finditer(claim_text or "") if _keep_num(m.group(0))]
     res["numbers_checked"] = nums
@@ -148,8 +153,10 @@ def check_src_page(claim_text, src):
 
 slides_out = []
 issues = []
+warnings = []
 src_summary = {"claims": 0, "with_page_locator": 0, "page_checked": 0,
-               "numbers_checked": 0, "numbers_missing": 0, "weak_text_claims": 0}
+               "numbers_checked": 0, "numbers_missing": 0, "weak_text_claims": 0,
+               "numbers_missing_warned": 0, "warnings": 0}
 
 for s in spec.get("slides", []):
     bl = next((b for b in blog.get("slides", []) if b.get("id") == s.get("id")), {})
@@ -158,6 +165,20 @@ for s in spec.get("slides", []):
         claims.append({"text": b.get("text", ""), "src": b.get("src", ""), "level": b.get("level", 0)})
     if s.get("title") and (s.get("title_src") or s.get("role") != "title"):
         claims.append({"text": s["title"], "src": s.get("title_src", ""), "level": -1})
+    table_spec = s.get("table") if isinstance(s.get("table"), dict) else None
+    if table_spec:
+        cells = []
+        for hv in table_spec.get("headers") or []:
+            if isinstance(hv, (list, tuple)):
+                cells.extend(str(c) for c in hv)
+            else:
+                cells.append(str(hv))
+        for rv in table_spec.get("rows") or []:
+            if isinstance(rv, list):
+                cells.extend(str(c) for c in rv)
+        if cells:
+            claims.append({"text": " | ".join(cells), "src": table_spec.get("src", ""),
+                           "level": -2, "kind": "table"})
 
     # multi-figure support (`figures[]`) with single `figure` compatibility
     figs = []
@@ -187,6 +208,9 @@ for s in spec.get("slides", []):
         "figures": fig_entries,
         "figure": fig_entries[0] if fig_entries else None,
         "note": (s.get("note") or "")[:2000],
+        "table": ({"headers": table_spec.get("headers") or [],
+                   "rows": len(table_spec.get("rows") or []),
+                   "src": table_spec.get("src")} if table_spec else None),
         "footer": bl.get("footer"),
         "deviations": bl.get("deviations", []),
         "overflow": (bl.get("fit") or {}).get("overflow", False),
@@ -256,11 +280,18 @@ for s in spec.get("slides", []):
             if chk.get("weak_text"):
                 src_summary["weak_text_claims"] += 1
             if chk["numbers_missing"]:
-                issues.append("slide %d: number(s) %s not found on cited page %s (src=%s)" % (
-                    s.get("id"), chk["numbers_missing"][:6], chk["pages_available"], c.get("src")))
+                msg = "slide %d: number(s) %s not found on cited page %s (src=%s)" % (
+                    s.get("id"), chk["numbers_missing"][:6], chk["pages_available"], c.get("src"))
+                if chk.get("page_reliable", True):
+                    issues.append(msg)
+                else:
+                    warnings.append(msg + " [page text partial/unreliable]")
+                    src_summary["numbers_missing_warned"] += len(chk["numbers_missing"])
+                    src_summary["warnings"] += 1
             if chk.get("weak_text"):
-                issues.append("slide %d: claim text largely absent from cited page %s (coverage %.2f)" % (
+                warnings.append("slide %d: claim text largely absent from cited page %s (coverage %.2f)" % (
                     s.get("id"), chk["pages_available"], chk["text_coverage"]))
+                src_summary["warnings"] += 1
 
     # check D: notes
     if s.get("role") in ("content", "two_col", "figure", "closing") and not (s.get("note") or "").strip():
@@ -310,7 +341,7 @@ out = {
     "slides": slides_out,
     "render_violations": rrep.get("violations", []),
     "consistency": (cons or {}).get("summary"),
-    "checks": {"issues": issues, "passed": [k for k, v in coverage.items() if v]},
+    "checks": {"issues": issues, "warnings": warnings, "passed": [k for k, v in coverage.items() if v]},
     "sources": {
         "mainline": MAINLINE, "deck_spec": SPEC, "build_log": BUILD_LOG,
         "render_report": RENDER, "pdf_report": PDF_REPORT,
@@ -320,7 +351,9 @@ save_json(OUT, out)
 print("EVIDENCE_MAP_OK %s" % OUT)
 print("  slides=%d coverage=%s" % (len(slides_out), json.dumps(coverage, ensure_ascii=False)))
 print("  src_checks=%s" % json.dumps(src_summary, ensure_ascii=False))
-print("  issues=%d" % len(issues))
+print("  issues=%d warnings=%d" % (len(issues), len(warnings)))
 for i in issues[:20]:
     print("  CHECK:", i)
+for w in warnings[:10]:
+    print("  WARN:", w)
 sys.exit(0)

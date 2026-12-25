@@ -55,6 +55,7 @@ if _bg_info.get("background_source") == "default" and isinstance(blog.get("color
     _b = hex_to_rgb(blog["colors"].get("background"))
     if _b:
         BG_RGB = _b
+SLIDE_BGS = _bg_info.get("slides") or []
 
 
 def add_check(cid, name, failures, details=None, passed=None):
@@ -152,6 +153,7 @@ BODY_MIN = 12
 
 for i, s in enumerate(slides, start=1):
     lay = s.slide_layout.name if s.slide_layout is not None else "?"
+    _sbg = ((SLIDE_BGS[i - 1].get("rgb") if i - 1 < len(SLIDE_BGS) else None) or BG_RGB)
     # ---- placeholders / shapes ----
     for sh in s.shapes:
         is_ph = False
@@ -230,7 +232,7 @@ for i, s in enumerate(slides, start=1):
                     except Exception:
                         rv = None
                     if rv is not None:
-                        ratio = _contrast(rv)
+                        ratio = _contrast(rv, _sbg)
                         large = (sz >= 18) or (sz >= 14 and bool(r.font.bold))
                         thr = 3.0 if large else 4.5
                         if ratio < thr:
@@ -265,7 +267,8 @@ add_check("picture_aspect", "picture aspect ratio preserved (crop-aware, err<=1%
           {"warnings": img_warns[:20]})
 add_check("contrast", "WCAG contrast vs deck background (>=4.5 normal, >=3.0 large)", contrast_fails,
           {"background": "#" + (rgb_to_hex(BG_RGB) or "FFFFFF"),
-           "background_source": _bg_info.get("background_source")})
+           "background_source": _bg_info.get("background_source"),
+           "slide_backgrounds": [rgb_to_hex(x.get("rgb")) if x.get("rgb") else None for x in SLIDE_BGS][:20]})
 add_check("footer_presence", "every non-title slide has source footer", no_footer)
 add_check("footer_presence_pagenum", "every non-title slide has page number", no_pagenum)
 add_check("notes_present", "content slides carry speaker notes", notes_fails)

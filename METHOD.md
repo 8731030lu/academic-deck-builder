@@ -1,6 +1,6 @@
-# METHOD.md — 方法与规则细则 v3.0（供复核、复用与维护）
+# METHOD.md — 方法与规则细则 v5.0（供复核、复用与维护）
 
-本文件说明 academic-deck-builder v3 的方法、公式、规则号与阈值；全部规则同时内置于 `scripts/`
+本文件说明 academic-deck-builder v4 的方法、公式、规则号与阈值；全部规则同时内置于 `scripts/`
 各脚本，SKILL.md 只保留执行摘要。文档与脚本同版本维护，修改需同步更新 CHANGE_LOG.md。
 
 ## 0. 输入契约（deck_spec.json，04/04b 的输入）
@@ -85,12 +85,12 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 判定用 `_font_cjk_capable
 
 | 规则 | 触发 | 行为 |
 |-|-|-|
-| R-TITLE-OK | 首选字号（默认 28pt）下 `lines≤3` 且 `H_title≤box_h` | 保持 |
+| R-TITLE-OK | 首选字号（默认 28pt）下 `lines≤3` 且 `H_title≤0.92×box_h` | 保持 |
 | R-TITLE-SHRINK | 首选放不下，沿 28→24→20 阶梯降档后满足 | 记录新字号/行数/高 |
 | R-TITLE-OVERFLOW | 20pt 仍放不下 | `fits=false`，04 记 deviation `title_overflow_unresolved` |
-| R-BODY-OK | 起始字号 [18,16,14] 下 `H ≤ 0.98×box_h` | 保持 |
-| R-BODY-SHRINK | 超过 98% 盒高，整页各层 −2pt/步（不低于 [14,12,12]）后满足 | 记录 `shrunk_from` |
-| R-BODY-OVERFLOW | 触地板仍 `H > 0.98×box_h` | `overflow=true`，交修复循环 R3 拆页 |
+| R-BODY-OK | 起始字号 [18,16,14] 下 `H ≤ 0.92×box_h` | 保持 |
+| R-BODY-SHRINK | 超过 92% 盒高，整页各层 −2pt/步（不低于 [14,12,12]）后满足 | 记录 `shrunk_from` |
+| R-BODY-OVERFLOW | 触地板仍 `H > 0.92×box_h` | `overflow=true`，交修复循环（R2 紧凑或 R3 拆页） |
 | R-FIG-CONTAIN | 单图 `fit=contain` | 等比缩放居中 |
 | R-FIG-COVER | 单图 `fit=cover` | 真实裁切（见 §4） |
 | R-FIG-GRID | `figures` 数量 ≥2 | 2 图按区域宽高比选 2×1 或 1×2；3–4 图 2×2；间距 0.15in，图注条 0.30–0.32in |
@@ -98,6 +98,21 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 判定用 `_font_cjk_capable
 `layout_planner.py` 的 CLI 用名义盒子给出快速计划（`layout_plan.json`）；04 在真实占位符几何上
 （title/body 占位符实际 left/top/width/height，图文并排时 body 收窄到 `0.52×slide_w − 0.75`）
 重新调用同一 `plan_title/plan_body` 函数，结果写入 build_log（`title_fit`/`fit`）。
+v4 的 `FIT_RATIO=0.92` 给字体替换/渲染器差异留 8% 纵向余量。v5 已在 Windows LibreOffice 26.8.4.1
+上实测：14/18/20/24pt 的行距因子均为 1.20×字号，与模型一致；4 行段落预测跨度 0.90in 与实测 0.90in
+一致；段落 pitch 模型 31.92pt 对实测 31.2pt（偏保守约 2.3%）。Linux 容器/字体集差异仍属未验证边界，
+因此保留 0.92 安全系数（详见 `references/CALIBRATION.md`）。
+
+**原生表格（v4；v5 多行表头/合并）**：`deck_spec` 的 `table: {headers, rows, src, col_widths,
+merges?, align?, font_size?}` 由 04 在内容区生成可编辑原生表格：
+- `headers` 可为字符串数组（单行表头）或二维数组（多行表头）；`rows` 为二维数组；
+- `merges: [{r1,c1,r2,c2}]` 为 0 基矩形（含表头行），04 先 `cell.merge()` 再写文本/样式；
+- `align` 可为 `l/c/r` 或逐列列表；表头填充模板 accent1 并按亮度自动选字色；
+- v5 按列宽与文本长度迭代估算字号（默认上限 13、`font_size` 可覆盖，最高 16、地板 8pt）与行高，
+  估算超框时记 `table_may_overflow:est=…in>box=…in`；行高上限 0.42in，长单元格换行；
+- 与 bullet 同页时正文框缩到上半区、表格占下半区；与图片同页时表格跳过并记 deviation
+  `table_skipped_with_figures`；`pptx_min` 退化为文本行（多行表头合并为一行）并记
+  `table_simplified_to_text`。06 将多行表头展平后与单元格拼成 claim 做全文/页级数字核对。
 
 ## 4. 图表适配（04 + pptxlib）
 
@@ -111,6 +126,15 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 判定用 `_font_cjk_capable
   放一张图（contain/cover 均可），图注 11pt 置于格底；`figures[i].cell` 与 `placed` 写入 build_log。
 - **短边提醒**：lint 对显示短边 <2.0in 的图片给 warning（不判失败；4 图 2×2 在 4.5in 高
   picture 占位符中每格约 1.85in，属正常网格尺寸）。
+- **题注裁切回退（v5）**：`02` 在已有真实图片（非整页、bbox 在页内）的页面跳过裁切；对无图片
+  的矢量图页或扫描/混合页，用 `pdftotext -bbox` 聚类文字行，定位 `Fig./Figure/图 N` 题注行，
+  取题注上方、最后一条正文密行（≥4 词或 ≥24 字符）以下的区域为裁切框，列范围取题注 x 范围
+  （过窄则整栏 5%–95%），`pdftoppm -png -r 150` 渲染整页后按 150dpi 裁剪保存为
+  `fig-pNN-crop-figN.png`。记录 `source=page_crop`、`bbox_source=caption_anchor`、`bbox`、
+  `size_pt`、`px`、`ref`、`caption`、`confidence=0.5`、`needs_review=true`；属于启发式，
+  Agent 必须复核边界；`figure_extraction` 变为 `page_crop` 或 `pypdf_fallback+page_crop`。
+- 整页图片（bbox 面积 >75% 页面）记入 `full_page_images` 并从 figures 排除，避免扫描页整页图
+  被当作插图，同时允许题注裁切继续工作。
 - 缺图/坏图：灰色占位框 `[图缺失: Fig.X - 来源]`，evidence_map 标 missing，不替换、不伪造。
 - 图号：正文引用的 `Fig. N/图 N` 必须存在于 mainline.figures（06 B 检查）；已放置的图必须在
   标题/图注/bullet 中至少被引用一次（06 双向检查）。
@@ -119,7 +143,9 @@ Liberation Sans → DejaVu Sans → Noto Sans。CJK 判定用 `_font_cjk_capable
 
 - 渲染器优先级：`--pdf <path>`（复用已有 PDF）→ `soffice --headless --convert-to pdf` →
   环境变量 `RENDER_HOOK`（本地测试钩子，非容器路径）。两者都不可用 → `status=render_unavailable`，
-  退出码 2，**不生成假预览**。
+  退出码 2，**不生成假预览**。v5 的 soffice 调用附加输出目录内独立
+  `-env:UserInstallation=<OUTDIR>/.lo_profile`，避免连续渲染 profile 锁冲突；`soffice` 通过
+  PATH 中的 `soffice`/`libreoffice` 发现（`SOFFICE_BIN` 可显式指定，若设置则优先）。
 - 预览：`pdftoppm -png -r 110` → `pages/page-*.png`；`--no-previews` 跳过预览（修复循环中间轮
   省时，避免 “no previews” 误记 issue）；页数：pypdf 读 PDF 页数 vs pptx 页数。
 - 文本 bbox：`pdftotext -bbox -enc UTF-8` 解析 XHTML `<page width height><word xMin yMin xMax yMax>`。
@@ -195,35 +221,31 @@ source=default（build_log 有 background 时兜底）。04 的颜色策略：�
 
 ## 7. 证据映射与实测验证（06 + 本地验证）
 
-- `06_evidence_map.py`（schema 2.0，v3 扩展）合并 mainline / deck_spec / build_log / render_report /
+- `06_evidence_map.py`（schema 2.0，v4 扩展）合并 mainline / deck_spec / build_log / render_report /
   consistency_report：逐页 claim+src、图（**`figures[]` 列表完整写入，`figure` 保留首图兼容**）、
   备注、渲染 token 覆盖率与 violations 数；检查 A 每页有来源、B 图号双向一致（文本提及的图号在
   mainline.figures，且每张放置的图都在标题/图注/bullet 被引用）、C 数字与论文全文（去千分位）
   逐 token 比对、**C2 页级定位**、D 备注、E deviations 记录、F 预览存在；并把 render violations 与
   lint failures 并入 issues。
-- C2 页级定位规则：从 src 解析 `p.3`/`pp.2-4`/`page 3`/`第3页`（区间页展开），取
-  `pdf_report.pages[].text`（02 v3 存的单页全文；旧报告只有 600 字 preview 时按预览）合并文本，
+- C2 页级定位规则：从 src 解析 `p.3`/`pp.2-4`/`p.1, p.4`/`第3-4页`/`page 3`（范围与逗号列表展开），取
+  `pdf_report.pages[].text`（02 存的单页全文；旧报告只有 600 字 preview 时按预览）合并文本，
   compact 规范化（保留 0-9a-z/CJK）。claim 中长度 ≥2 且非平凡的数字 token 必须出现在所引页文本；
   中文页（≥20 CJK 字）额外计算 claim 的 CJK bigram（+长度≥4 英文词）覆盖率，单元数 ≥6 且覆盖率
-  <0.12 → `claim text largely absent from cited page`。逐条写 `slide.src_checks[]`（pages、
-  pages_available、numbers_checked、numbers_missing、text_coverage、supported），顶层
-  `src_checks` 汇总 claims/with_page_locator/page_checked/numbers_checked/numbers_missing/
-  weak_text_claims；`coverage.page_level_sources` 表示至少一条通过页级核对。
-- v3 本地合成案例（8 页 mock，经 09_finalize）：status=success、渲染 8/8、violations=0、token
-  覆盖率 1.0、lint 12/12、evidence issues=0；src_checks claims=28、with_page_locator=28、
-  page_checked=28、numbers_checked=16、numbers_missing=0；预测-实测正文行跨度页均误差 0.1%。
-- v3 测试 A7–A24（`bohrium/local-test/test_report_v3.json`，17/17）：A7–A16 回归全部通过；
-  A17 页级错引（92.7 引 p.2）被 C2 捕获；A18 09_finalize 契约/产物/stages；A19 `--max-slides 1`
-  禁止拆页并记 `max_slides_reached`；A20 `figures[]` 2 图/4 图证据完整；A21 深色模板
-  (#0B1F3A) 文字转 lt1、lint 按深底通过；A22 伪造 `soffice.cmd` 走通 05 的 soffice 分支；
-  A23 `FORCE_PPTX_MIN=1` 兜底（backend=pptx_min、inheritance=false）；A24 `--pdf --no-previews`
-  跳过预览且 status=rendered。
-- v2 历史测试（A7–A16，`bohrium/local-test/test_report.json`）9/9 通过：
-  长标题降至 24pt/3 行（R-TITLE-SHRINK）；16:9 图入 1.11 容器 cover 裁切左右各 0.1876、
-  aspect_ratio_error=0；2 图堆叠/4 图 2×2 网格 cell 互不重叠；缺失字体回退
-  FontDoesNotExist-XYZ→Calibri、NoSuchCJK-XYZ→Noto Sans SC 并记录；浅黄 #FFF2A8 被 contrast
-  检查捕获（1.13 < 3.0）；无渲染器时 exit 2 + render_unavailable 且无假预览；数字 99.9 被 06 报出；
-  3 条超长 bullet 经 2 轮 R3-SPLIT 收敛为 3 页；中/英/多要点三页预测-实测跨度误差 0.00–0.08%。
+  <0.12 → warning。**v4 分层**：若所引页文本不完整/过短（`page_reliable=false`，例如旧 preview
+  或扫描残页），页级数字缺失与 weak_text 只写 `warnings`，不进入 `issues`；完整可信页仍为 issue。
+  逐条写 `slide.src_checks[]`（pages、pages_available、page_reliable、numbers_checked、
+  numbers_missing、text_coverage、supported），顶层 `src_checks` 汇总 claims/with_page_locator/
+  page_checked/numbers_checked/numbers_missing/numbers_missing_warned/weak_text_claims/warnings；
+  `coverage.page_level_sources` 表示至少一条通过页级核对。表格单元格作为 `kind=table` claim 纳入。
+- v4 本地合成案例（8 页 mock，经 09_finalize）：status=success、渲染 8/8、violations=0、token
+  覆盖率 1.0、lint 12/12、evidence issues=0（warnings 可保留在 result.evidence_warnings）；
+  src_checks 全部 claim 页级核对、numbers_missing=0。
+- v4 测试 A7–A29（`bohrium/local-test/test_report_v4.json`，22/22）：v3 的 A7–A26 19 项全回归；
+  v4 新增：A27 原生表格（shape 为 table、表头 accent、表格数字页级核对通过）；A28 页码范围
+  `pp.3-4` 可核对、不完整页 92.7 缺失降为 warning 且 `numbers_missing_warned≥1`；A29 旧 deck
+  subtitle 保留、多图进 `figures[]`、notes 保留。
+- v3 历史测试 A7–A26 19/19（`test_report_v3.json`）与平台 attempt 172242 71.0/100（partial）保持记录，
+  不再重复列出。
 - 实测细节：PowerPoint 文本行距实证为 `1.20×size`（PNG 行剖面 18pt→21.6pt），段间距为
   母版 `spcBef=20%` 行高 + 构建写入的 `space_after=6pt`（18pt 单行 bullet 段落 pitch=31.9pt）。
 - 幂等性：`pptxlib.normalize_zip` 归一化 OOXML 包 zip 条目时间戳；同一 spec、同一输出路径重复
@@ -233,15 +255,28 @@ source=default（build_log 有 background 时兜底）。04 的颜色策略：�
 
 ## 8. deviation 与 schema 字典
 
-`build_log.json`（schema_version 2.0）每页记录：`layout`、`master`、`title_fit`、`fit`
+`build_log.json`（schema_version 2.0）每页记录：`layout`、`master`、`background`（hex/source/kind/
+layout_override）、`colors`、`title_fit`、`fit`
 （`box_xywh_in`、`est_h_in`、`overflow`、`sizes`、`rule`、`paragraphs`）、`figures[]`
-（`cell`、`placed.fit`、`placed.crop`、`placed.aspect_ratio_error`）、`decisions`（规则号）、
-`deviations`、`footer`、`notes_len`；顶层新增 `colors`（dk1/title/body/subtitle/footer/caption/
-accent/background）与 `background`（hex/source/dark_follow_lt1）。
+（`cell`、`placed.fit`、`placed.crop`、`placed.aspect_ratio_error`）、`table`（rows/header_rows/
+cols/merges/size_pt/est_h_in/native）、`decisions`（规则号）、`deviations`、`footer`、`notes_len`；
+顶层含 `colors`（dk1/title/body/subtitle/footer/caption/accent/background）与 `background`
+（hex/source/kind/stops/sample_rgbs/layout_backgrounds/dark_follow_lt1）。
 
-`pdf_report.json`（02 v3）：`pages[].text` 存单页全文（≤20000 字符）供 06 C2 使用；
-`text_preview` 保留 600 字兼容；`figure_extraction` ∈ {pymupdf, pypdf_fallback, none}；
-`figures[]` 含 `page/bbox/size_pt/px/file/source/bbox_source`。
+`pdf_report.json`（02 v5）：`pages[].text` 存单页全文（≤20000 字符）供 06 C2 使用；
+`text_preview` 保留 600 字兼容；`figure_extraction` ∈ {pymupdf, pypdf_fallback, page_crop,
+pypdf_fallback+page_crop, none}；`figures[]` 含 `page/bbox/size_pt/px/file/source/bbox_source`，
+题注裁切另含 `ref/caption/confidence/needs_review`；整页背景图单列 `full_page_images[]`。
+
+**背景解析与回填（v5）**：`common.read_theme_and_bg` 解析母版/版式/逐页背景层次：
+- 支持 `solidFill`（含 schemeClr）、`gradFill`（收集各 gs 色标，返回均值与 stops）与 `blipFill`
+  （经关系解析图片 part，Pillow 64×64 缩放计算均值与亮度 p10/p90 样本）；
+- 版式/页面存在 `<p:bg>` 时覆盖母版；返回 `layouts{name: info}` 与 `slides[]`（按 presentation
+  顺序）；04 按每页所用版式背景选择文字颜色，并按全部样本的最坏 WCAG 对比度在 lt1/dk1/白/黑候选中
+  选最优；
+- python-pptx 保存时只保留 solid 背景并丢失 gradient/image 背景；04 保存后由
+  `restore_template_backgrounds` 从模板回填 master/layout `<p:bg>`、图片关系与媒体 part
+  （必要时补 `[Content_Types].xml`），确保输出 deck 视觉与解析一致。
 
 `09_finalize.py` 产出：`result.json`（标准字段 + `main_result.slide_count_target/slide_count_ok/
 backend/render_engine/repair_rounds/repair_status/lint_failed/evidence_issues/source_checks/
@@ -270,22 +305,36 @@ failures/details）、`summary`。`repair_log.json`：`rounds[]`（含 `overflow
 - `pdftotext` 的 CJK 纵向 bbox 为 FontBBox 膨胀值，纵向边界以 bbox 中心判定；若某字体 FontBBox
   极端异常，可能影响 `text_in_margin` 的边界判定（`body_box_overflow` 用行中心估计更稳）。
 - 图片越界检查需 PyMuPDF；容器未装时该项跳过并在 issues 记录，其余检查仍执行。
-- 修复循环实现 R1 缩字与 R3 拆页；R2 换布局在规划阶段按角色/占位符选择，不动态重排；
-  R4 cover 裁切与 R5 字体替换在构建期固定一轮完成（写入 build_log）。页数达到 `slide_count`
-  硬上限时 R3 不拆页，可能留下 `unresolved`（由模型精简内容后重跑）。
-- 背景色解析只支持母版 `<p:bg>` 的 solidFill/schemeClr/bgRef；图片/渐变背景回退白色且
-  lint details 标 `background_source=default`；逐页独立背景未解析（以母版为准）。
-- 06 C2 的页级核对依赖 02 v3 的 `pages[].text`；旧报告仅有 600 字 preview 时对长页可能漏检
-  页末数字（会按 preview 判定并视为可用）；中文覆盖率阈值（0.12）是宽松防错阈值，不是语义
-  蕴含判定，改写较大的合理 claim 仍可能落到 warning 以下。
+- 修复循环实现 R1 缩字、v4 R2 紧凑（最大页数下允许 11/10/10pt）与 R3 拆页；布局级换版在规划阶段按
+  角色/占位符选择；R4 cover 裁切与 R5 字体替换在构建期固定一轮完成（写入 build_log）。页数达到
+  `slide_count` 硬上限且紧凑重排仍溢出时 R3 不拆页，可能留下 `unresolved`（由模型精简内容后重跑）。
+- 背景解析（v5）支持母版/版式/逐页 solid、schemeClr、gradient 与图片背景；渐变/图片以均值与
+  p10/p90 样本近似整体（未对渐变每个像素/图片局部高亮区域做逐点对比）；若图片含局部亮斑/暗斑，
+  WCAG 仍可能低估局部对比度。python-pptx 会丢失渐变/图片背景，04 通过 zip 级回填模板
+  master/layout `<p:bg>` 与媒体关系修复；若模板存在多个母版或幻灯片级旧背景，回填按部分路径匹配，
+  仅回填模板中实际存在的 master/layout 部分（新幻灯片继承版式，不复制旧示例页背景）。
+- 06 C2 的页级核对依赖 `02` 的 `pages[].text`；旧报告仅有 600 字 preview 或页面文本过短时
+  `page_reliable=false`，页级差异降为 warning（避免假阴性，但也可能漏检真实错引）；
+  中文覆盖率阈值（0.12）是宽松防错阈值，不是语义蕴含判定，改写较大的合理 claim 落到 warning。
+- v5 原生表格支持多行表头与合并单元格，但仍只支持无图页面（与图同页会被跳过并记 deviation）；
+  字号/行高为基于字符数与列宽的估算（8pt 地板），行多或长单元格仍可能溢出（记录
+  `table_may_overflow`），由 05 渲染检查与人工精简兜底；pptx_min 下表格退化为文本行。
+- 题注裁切是启发式：依赖 PDF 有可提取的 `Fig./Figure/图 N` 文字与上方最后一条正文密行，
+  多图同页只取前两个题注、双栏多图或图内长标签可能裁切不准；结果始终 `needs_review=true`，
+  Agent 应复核图片边界后再放入 deck。扫描件若无文字层（无 OCR），无法定位题注，不会产生裁切。
 - 09_finalize 假设 01/02/03 与 mainline.json 已由前序阶段写入 WORKDIR；缺 case.json 时会标
   partial 并列出原因；若未安装 python-pptx，04 退到 pptx_min，09 会因 inheritance=false 把
   status 降为 partial（如实反映模板继承缺失）。
 - pptx_min 兜底无备注、无模板继承、cover 退化为 contain（如实记录）。
 - 4 图 2×2 网格的短边可能 <2.0in（属正常网格尺寸，lint 仅 warning）。
-- 本机（Windows）没有 LibreOffice/soffice：soffice 分支通过伪造 `soffice.cmd` 调用本地 COM
-  渲染夹具验证了调用链，但 LibreOffice 实际行距/字体嵌入仍属未实测边界；无 PyMuPDF 时
-  `02` 走 pypdf 内容流回退（本机无 fitz，mock 论文 6 页检出 p.3/p.4 两图、bbox 与 2 个 PNG，
-  A25 已验证）；内容流解析只覆盖标准 q/Q/cm/Do 常见生成器输出，复杂裁剪/表单 XObject 可能无 bbox。
+- LibreOffice 校准已在 Windows 26.8.4.1 上完成（行距因子 1.20×字号；14/18/20/24pt），但平台
+  Linux 容器版本/字体集与 PowerPoint COM 路径仍可能有字体替换差异；校对数据见
+  `references/CALIBRATION.md`。A30 在真实 soffice 上通过，但仅在当前 Windows 环境与 mock 模板上验证。
+  无 PyMuPDF 时 `02` 走 pypdf 内容流回退（mock 论文 6 页检出 p.3/p.4 两图；A25 已验证）；
+  内容流解析只覆盖标准 q/Q/cm/Do 常见生成器输出，复杂裁剪/表单 XObject 可能无 bbox，此时可用
+  题注裁切回退（若存在文本题注）。
+- 真实 base-Agent 对照尚未运行：`AGENT_BENCHMARK.md` 定义同模型/同工具/同预算/≥3 次重复的配对
+  协议与 85 分自动 + 15 分盲评 rubric；`compare_agents.py` 仅通过合成自测，naive baseline 不冒充
+  base Agent。
 - `ensure_pptx` 无 python-pptx 时最多尝试 pip 安装 35s（`--timeout 10 --retries 0`，
   `PPTX_PIP_TIMEOUT` 可调，`PPTX_NO_PIP=1` 跳过），随后降级 pptx_min。

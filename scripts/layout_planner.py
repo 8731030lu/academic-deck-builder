@@ -28,7 +28,12 @@ TITLE_FLOOR = 20
 TITLE_STEP = 4
 BODY_STEP = 2
 BODY_FLOORS = [14, 12, 12]
+COMPACT_BODY_FLOORS = [11, 10, 10]
 TITLE_MAX_LINES = 3
+# v4: keep ~8% vertical slack. The 1.20x line model is calibrated on
+# PowerPoint COM; LibreOffice and font substitutions can run slightly taller,
+# so fits target 92% of the box instead of 98%/100%.
+FIT_RATIO = 0.92
 GAP_IN = 0.15
 CAPTION_H_IN = 0.32
 
@@ -47,7 +52,7 @@ def plan_title(engine, title, box_w_in, box_h_in, fonts, preferred=28):
         m = engine.measure_title(title, size, box_w_in,
                                  fonts.get("title_latin"), fonts.get("title_ea"))
         last = m
-        if m["lines"] <= TITLE_MAX_LINES and m["height_in"] <= box_h_in:
+        if m["lines"] <= TITLE_MAX_LINES and m["height_in"] <= box_h_in * FIT_RATIO:
             m["fits"] = True
             m["rule"] = "R-TITLE-OK" if i == 0 else "R-TITLE-SHRINK"
             m["ladder"] = ladder
@@ -70,16 +75,16 @@ def plan_body(engine, bullets, box_w_in, box_h_in, fonts, sizes=None, floors=Non
     m = engine.measure_block(bullets, sizes, box_w_in, lat, ea)
     shrunk_from = None
     steps = 0
-    if m["height_in"] > box_h_in * 0.98:
+    if m["height_in"] > box_h_in * FIT_RATIO:
         shrunk_from = list(sizes)
-        while m["height_in"] > box_h_in * 0.98 and steps < 8:
+        while m["height_in"] > box_h_in * FIT_RATIO and steps < 8:
             new = [max(floors[i], s - BODY_STEP) for i, s in enumerate(sizes)]
             if new == sizes:
                 break
             sizes = new
             m = engine.measure_block(bullets, sizes, box_w_in, lat, ea)
             steps += 1
-    overflow = m["height_in"] > box_h_in * 0.98
+    overflow = m["height_in"] > box_h_in * FIT_RATIO
     if overflow:
         rule = "R-BODY-OVERFLOW"
     elif shrunk_from:
@@ -94,6 +99,7 @@ def plan_body(engine, bullets, box_w_in, box_h_in, fonts, sizes=None, floors=Non
         "shrunk_from": shrunk_from,
         "rule": rule,
         "box": [round(box_w_in, 2), round(box_h_in, 2)],
+        "fit_ratio": FIT_RATIO,
     }
 
 

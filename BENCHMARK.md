@@ -1,9 +1,10 @@
 # BENCHMARK.md — B0/B1/B2 本地增益对照（非官方结果）
 
 > 本文件是**本地合成案例**的对照实验，不是平台官方评分，也不代表其他案例/机器的绝对值。
-> 本地无 LibreOffice，三条件统一用 PowerPoint COM 导出 PDF 作为渲染夹具，并用同一份 v2
-> `05_render_check.py` 解析器与 `07_consistency_lint.py` 度量。脚本化运行不调用 LLM，
+> B0/B1/B2 历史表使用同一 PowerPoint COM 渲染夹具与同一份 05/07 解析器；脚本化运行不调用 LLM，
 > 因此**模型请求数未实测**（SKILL.md 自约束单案例 ≤12 次）；表中仅记录脚本+渲染耗时。
+> v5 已另做真实 LibreOffice 26.8 行高校准（见第 5 节与 `references/CALIBRATION.md`），
+> 但不改动历史 B0/B1/B2 数字。
 
 ## 1. 条件与构造（同一 case、同一模板、同一渲染环境）
 
@@ -79,3 +80,24 @@ v3 没有重写上面的 B0/B1/B2 表（数据为 v2 引擎产物，保持原样
   5 图、2 张 cover 裁切、0 violations、min coverage 1.0、9 页（修复收敛）。
 - 运行环境限制（本机无 LibreOffice/PyMuPDF）未改变：soffice 分支只验证了调用链，
   渲染夹具仍为 PowerPoint COM；真实容器字体/行距仍需平台复跑确认。
+
+v4（本地，未提交）没有重跑平台或 B0/B1/B2 历史表；新增验证记录在
+`bohrium/local-test/test_report_v4.json` 与 `bohrium/v4-validation-report.md`：A7–A29 22/22，
+主案例 09 `FINALIZE_SUCCESS`（8/8 页、lint 12/12、0 violations、0 evidence issues）；
+v4 的 SKILL 入口从 25.2KB 压到 8.9KB，规则变化集中在 FIT_RATIO 0.92、R2 紧凑、06 warning 分层、
+原生表格与旧 deck 多图适配。
+
+## 5. v5 边界补强与 base-Agent 对照协议（非官方、未提交）
+
+- **真实 LibreOffice 校准**：Windows LibreOffice 26.8.4.1，真实 soffice 渲染 6 页校准 deck；
+  14/18/20/24pt 行距因子均 **1.20×字号**，4 行跨度 0.90in=实测 0.90in，段落 pitch 模型 31.92pt
+  vs 实测 31.2pt（模型保守 2.3%），0 violations；A30 通过。详细数据见 `references/CALIBRATION.md`
+  与 `bohrium/local-test/calibration_soffice.json`。Linux 容器版本/字体集仍未测。
+- **v5 功能/回归**：A7–A33 **26/26**；新增 A30 真实 soffice、A31 矢量/扫描题注裁切、
+  A32 渐变/图片/版式背景、A33 多行表头/合并表格；主案例 09 `FINALIZE_SUCCESS`
+  （8/8、lint 12/12、0 violations、0 evidence issues、约 12.6s）。
+- **base-Agent 对照**：`AGENT_BENCHMARK.md` 给出预注册协议（同模型/同工具/同预算、≥3 次重复、
+  median/IQR、85 分自动 + 15 分盲评）与 `tests/compare_agents.py`。该工具已通过合成自测
+  （`SELFTEST_OK synthetic_base=80.75 synthetic_skill=85.00`，仅验证管线），但本地没有可调用的
+  base Agent API/轨迹，**未运行真实 base-Agent 对照，不报告任何真实增益分数**；B0 naive baseline
+  不冒充 base Agent。

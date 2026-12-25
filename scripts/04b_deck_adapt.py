@@ -51,15 +51,20 @@ if total == 0:
 
 for n, slide in enumerate(deck.prs.slides, start=1):
     title = ""
+    subtitle = ""
     bullets = []
     images = []
-    # --- title ---
+    # --- title / subtitle ---
     ph = None
+    subtitle_ph = None
     for p in slide.placeholders:
-        if pptxlib.ph_kind(p) == "title" and p.has_text_frame and p.text_frame.text.strip():
+        kind = pptxlib.ph_kind(p)
+        if kind == "title" and not title and p.has_text_frame and p.text_frame.text.strip():
             title = p.text_frame.text.strip()
             ph = p
-            break
+        elif kind == "subtitle" and not subtitle and p.has_text_frame and p.text_frame.text.strip():
+            subtitle = p.text_frame.text.strip()
+            subtitle_ph = p
     # --- body bullets ---
     body_ph = None
     for p in slide.placeholders:
@@ -72,18 +77,18 @@ for n, slide in enumerate(deck.prs.slides, start=1):
             if t:
                 bullets.append({"text": t, "level": para.level, "src": ""})
     else:
-        # other text shapes in z-order, excluding title/footer/page num/date
+        # other text shapes in z-order, excluding title/subtitle/footer/page num/date
         for sh in slide.shapes:
             if not sh.has_text_frame:
                 continue
             t = sh.text_frame.text.strip()
-            if not t or (title and t == title):
+            if not t or (title and t == title) or (subtitle and t == subtitle):
                 continue
-            if sh == ph:
+            if sh == ph or sh == subtitle_ph:
                 continue
             for para in sh.text_frame.paragraphs:
                 pt = para.text.strip()
-                if pt and pt != title:
+                if pt and pt != title and pt != subtitle:
                     bullets.append({"text": pt, "level": para.level, "src": ""})
     # --- pictures ---
     sw = deck.prs.slide_width / 914400.0
@@ -135,8 +140,10 @@ for n, slide in enumerate(deck.prs.slides, start=1):
         role = "content"
     slides_spec.append({
         "id": n, "role": role, "layout": None, "title": title, "title_src": "",
-        "subtitle": "" if role == "title" else None,
-        "bullets": bullets, "figure": images[0] if images else None,
+        "subtitle": subtitle if role == "title" else None,
+        "bullets": bullets,
+        "figure": images[0] if len(images) == 1 else None,
+        "figures": images if len(images) > 1 else None,
         "note": note, "footer": "", "adapted_from": n,
     })
     adapt_map.append({"original_slide": n, "new_id": n, "role": role, "title": title[:80],
@@ -154,6 +161,8 @@ spec = {
 save_json(os.path.join(WORKDIR, "deck_spec.json"), spec)
 save_json(os.path.join(WORKDIR, "adapt_map.json"), {"deck": EXISTING, "slides": adapt_map})
 print("DECK_ADAPT_OK %s" % os.path.join(WORKDIR, "deck_spec.json"))
-print("  slides=%d images=%d" % (len(slides_spec), sum(1 for s in slides_spec if s.get("figure") and s["figure"].get("file"))))
+print("  slides=%d images=%d" % (
+    len(slides_spec),
+    sum((1 if s.get("figure") else 0) + len(s.get("figures") or []) for s in slides_spec)))
 print("  NEXT: agent fills src/footer/ref fields, then runs 04_deck_build.py")
 sys.exit(0)

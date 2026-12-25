@@ -1,20 +1,33 @@
-# tests/ — 本地回归与合成对照（非官方评测）
+# tests/ — 本地回归、Linux 预检与合成对照（非官方评测）
 
 > 这些脚本只用于本地验证与可复现实验，**不参与平台评测**，也不包含任何正式案例答案。
-> 运行环境：Python 3.10+、Windows + PowerPoint（本仓库的本地渲染夹具用 COM 导出 PDF）。
-> 在其他系统上，可把 `tests/hook_render_pdf.py` 替换为 `soffice --headless --convert-to pdf`
-> 的等价钩子，或直接设置 `RENDER_HOOK`。
 
-## 安装
+## 跨平台平台布局预检（v5，推荐先跑）
+
+`platform_preflight.py` 按真实平台目录组织（`skills/weekly-skill`、`input`、`work`、`output`）
+运行 01/02/03 → `09_finalize.py`，校验结果契约、页数、产物、模板继承、0 violations 与降级路径：
+
+```bash
+python -m pip install -r tests/requirements-dev.txt
+python tests/make_test_assets.py
+python tests/platform_preflight.py --skill . --assets tests/assets --fixtures tests/fixtures \
+  --out preflight_report.json --check-fallbacks
+```
+
+- 有 `soffice` 时自动使用真实 LibreOffice；同时验证无渲染器时诚实返回 `render_unavailable`
+  以及 `FORCE_PPTX_MIN=1` 兜底；
+- GitHub Actions 工作流 `.github/workflows/linux-ci.yml` 在 Ubuntu 上安装
+  LibreOffice/poppler/Noto CJK 字体并运行同一预检，附 `compare_agents.py --selftest`。
+
+## 运行 19 项历史回归（v3，A7–A26，Windows + PowerPoint COM）
+
+旧版 `run_tests.py` 保留用于 v3 历史复核；v5 功能测试（A7–A33 共 26 项）在本地工作区
+`bohrium/local-test/run_v5_tests.py` 中运行（含真实 soffice、题注裁切、背景与复杂表格）。
+运行环境：Python 3.10+、Windows + PowerPoint（本地渲染夹具用 COM 导出 PDF）。
 
 ```bash
 python -m pip install -r requirements.txt
 python -m pip install -r tests/requirements-dev.txt
-```
-
-## 运行 19 项回归（A7–A26）
-
-```bash
 python tests/make_test_assets.py      # 生成 tests/assets/（模板、论文、图、case.json）
 python tests/run_tests.py             # 自举主案例后跑 A7–A26，输出 tests/test_report_v3.json
 ```

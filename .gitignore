@@ -4,6 +4,8 @@ tests/_out/
 tests/_work/
 tests/_bench/
 tests/test_report_v3.json
+preflight_run/
+preflight_report.json
 
 # python
 __pycache__/
