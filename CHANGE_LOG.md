@@ -16,7 +16,7 @@
 
 验证：v5 套件 **27/27**；mock 从零试跑 8/8 success（15.8s）、矢量+渐变 5/5 success（10.5s，
 `page_crop`×2、`master_gradient` 背景、lint 12/12、0 violations、0 evidence issues）；人工检查渲染
-contact sheet 无溢出/截断；Windows 平台目录预检 **14/14（14.2s）**。包 26 文件 375,826 bytes。
+contact sheet 无溢出/截断；Windows 平台目录预检 **14/14（14.2s）**。包 26 文件 377,590 bytes。
 真实公版论文/base-Agent 对照与平台隐藏案例仍未验证；未提交平台。
 
 ## v5.0.0（2026-12-25，本地五项边界补强；已推送 GitHub，未提交平台）
