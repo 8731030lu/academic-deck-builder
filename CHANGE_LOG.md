@@ -32,8 +32,10 @@
    A33 验证 2 行表头 + 水平合并（`is_merge_origin`/`is_spanned`）、0 violations 与证据映射。
 
 **验证**：v5 套件 A7–A33 共 **26/26 通过**；主案例 09 重跑 `FINALIZE_SUCCESS`（8/8 页、
-lint 12/12、0 violations、0 evidence issues、12.6s）。真实 base-Agent 对照与 Linux 容器
-LibreOffice/字体仍属未验证边界；已推送 GitHub（main 与 tag `v5.0`），未提交平台。
+lint 12/12、0 violations、0 evidence issues、12.6s）；平台目录预检 `PREFLIGHT_OK 14/14`
+（Windows 真实 soffice）；Ubuntu GitHub Actions 首轮预检通过（run 51739286431，53s，
+真实 Linux soffice，14/14）。真实 base-Agent 对照仍属未验证边界；已推送 GitHub
+（main 与 tag `v5.0`），未提交平台。
 
 ## v4.0.0（2026-12-21，本地聚焦改进；未提交平台、未推送 GitHub）
 

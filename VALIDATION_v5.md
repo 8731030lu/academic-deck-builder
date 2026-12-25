@@ -17,7 +17,7 @@
 | 5 复杂表格 | `pptxlib.py`、`04_deck_build.py`、`06_evidence_map.py` | `headers` 支持二维多行表头；`merges` 支持 0 基矩形合并（先 merge 后填字）；`align`、`font_size`；04 迭代估算字号 8–16pt 与行高，超框记 `table_may_overflow`；06 展平表头做数字证据；`pptx_min` 兼容并退化文本 | A33 2 行表头+水平合并，`is_merge_origin/is_spanned` 通过、0 violations、表格数字证据通过；A27 回归通过 |
 | 文档/测试 | `SKILL.md`、`README.md`、`METHOD.md`、`CHANGE_LOG.md`、`SUBMISSION.md`、`BENCHMARK.md`、`AGENT_BENCHMARK.md`、`README` 目录、`run_v5_tests.py` | 更新到 v5；SKILL 保持单路径精简（9,468 B / 90 行）；补表头/合并、背景、题注裁切说明 | 人工核对 |
 
-包统计：`bohrium/v5/` 共 **26 个文本文件、372,065 bytes、最大 29,509 bytes（pptxlib.py）**；
+包统计：`bohrium/v5/` 共 **26 个文本文件、372,444 bytes、最大 29,509 bytes（pptxlib.py）**；
 无二进制、无 `__pycache__`、无 token/密钥（正则扫描 0 命中）。
 
 ## 2. 真实 LibreOffice 校准（Windows LibreOffice 26.8.4.1）
@@ -61,6 +61,18 @@
   `FORCE_PPTX_MIN=1` 构建 exit 0、`backend=pptx_min`。
 - 说明：这是 Windows 真实 soffice 的平台目录级预检，不等同于 Linux 容器预检。
 
+## 4b. Ubuntu GitHub Actions Linux 预检
+
+- 工作流 `.github/workflows/linux-ci.yml`（仓库提交 `350435c`）在 `ubuntu-latest` 上安装
+  `libreoffice-impress`、`poppler-utils`、`fonts-noto-cjk`，运行 `compare_agents.py --selftest`、
+  `make_test_assets.py` 与 `platform_preflight.py --check-fallbacks`。
+- 首轮运行 **run 51739286431**：job `preflight` **succeeded，53s**，包含
+  `Platform-layout preflight with real soffice` 与 artifact 上传；按预检脚本退出条件，
+  成功即表示真实 Linux soffice 下 14/14 项通过（`status=success`、8 页、0 violations、
+  `render_engine=soffice`、契约与降级路径通过）。唯一注解是 GitHub 的 Node.js 20 弃用提醒。
+- 该结果覆盖 Ubuntu 最新 runner + apt 版 LibreOffice + Noto CJK 的平台目录预检（mock 资产）；
+  平台正式隐藏案例与真实 base-Agent 对照仍未执行。
+
 ## 5. 本地主案例（合成 mock，经 09_finalize）
 
 - `FINALIZE_SUCCESS`，status=**success**，slides=8/8（target=8），backend=python-pptx，
@@ -71,10 +83,10 @@
 
 ## 6. 仍未验证 / 未做的边界（诚实记录）
 
-- **Linux 容器 LibreOffice/字体**：校准与平台目录预检仅在 Windows LibreOffice 26.8.4.1 与当前
-  模板上完成；平台 Linux 容器版本、字体集、CJK 回退与行距可能不同。GitHub 工作流模板已写入
-  `ci/linux-ci.yml.template`，但当前 token 缺少 `workflow` scope，无法推送
-  `.github/workflows/linux-ci.yml` 触发 Ubuntu CI；Linux 真实运行仍待启用工作流或容器复跑。
+- **Linux 容器 LibreOffice/字体**：Windows LibreOffice 26.8.4.1 校准与平台目录预检已完成；
+  Ubuntu GitHub Actions 首轮真实 Linux soffice 预检也已通过（53s，14/14）。剩余未知是平台正式
+  隐藏案例、其他 Linux 发行版/字体组合与真实公版论文案例；目前 Linux 结论限于 Ubuntu latest +
+  apt LibreOffice + Noto CJK + 合成 mock 资产。
 - **真实 base-Agent 对照**：本地没有可调用的 base Agent API 与统一预算执行环境；仅提供协议和
   通过合成自测的 `compare_agents.py`，**未产生真实 base/skill 对照分数**；B0 朴素基线不冒充
   base Agent，不能据此宣称平台增益。
@@ -89,13 +101,14 @@
   `table_may_overflow`，仍依赖 05 实测与人工精简；表格仍不与图片同页（会被跳过并记 deviation）。
 - **平台/GitHub**：本轮按用户要求**未提交平台**；v3 仍为最新平台提交
   （attempt 172242，71.0 partial，配额 3/5，剩余 2 次）。GitHub 仓库已同步 v5.0.0
-  （main 与 tag `v5.0`）；Linux Actions 工作流模板位于 `ci/linux-ci.yml.template`，
-  因 workflow scope 限制未激活。
+  （main 与 tag `v5.0`）；`.github/workflows/linux-ci.yml` 已由仓库网页提交并运行成功
+  （run 51739286431，53s），模板仍保留在 `ci/linux-ci.yml.template`。
 
 ## 7. 结论
 
 v5 按顺序补齐了上一轮列出的五项本地边界：真实 soffice 校准证明行高模型 1.20×字号与预测跨度
 在 Windows LO 26.8 上成立；矢量/扫描题注裁切、渐变/图片/版式背景、多行表头/合并表格均有
 可复现的自动化测试与诚实降级；base-Agent 对照交付了可执行工具与预注册规则，但没有伪造真实
-对照结果。v5 本地 26/26 与主案例 success 表明回归稳定；是否使用剩余平台配额仍应等 Linux 容器
-复跑与真实 base-Agent 对照证据后再决定。
+对照结果。v5 本地 26/26、主案例 success、Windows 平台目录预检 14/14 与 Ubuntu Linux CI 首轮
+通过表明回归稳定；Linux 预检基于合成资产，真实公版/隐藏案例与真实 base-Agent 对照仍待验证，
+是否使用剩余平台配额应结合后续真实案例结果决定。
