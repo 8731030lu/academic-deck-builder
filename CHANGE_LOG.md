@@ -1,5 +1,24 @@
 # CHANGE_LOG.md — 版本记录
 
+## v5.0.1（2026-12-25，Agent 端到端试跑补强；未提交平台）
+
+提交前从零试跑（清空 fixture，只给 `case.json`，按 SKILL 走 01/02/03→Agent 自写 mainline/spec→09）
+覆盖 mock 8 页与新建矢量+渐变 5 页；发现并修复 3 个缺陷：
+
+1. `02_pdf_inventory.py`：短题注按题注宽度裁切会截断宽矢量图。改为词级双栏判定 + 合并基线按空隙
+   拆分题注组；单栏默认全宽，双栏才限定题注列，正文行改用水平重叠判定。A31 增加矢量裁切宽度断言；
+   手工双栏矢量测试裁切仅限左栏（x 18–215）。
+2. `04_deck_build.py`：figure 角色使用“图片与标题”版式时，标记使用占位符却插入普通图片，留下空
+   图片占位符导致 `no_empty_placeholders` 失败。改为移除空占位符、记录 `replaced_with_picture_shape`；
+   新增 A34。
+3. `09_finalize.py`：同一输出目录重跑时 06 会读到过期 `consistency_report`，把已修复 lint 失败带入
+   evidence map。改为 lint 后、06 前刷新 OUTDIR 报告；A18 预置过期报告做回归。
+
+验证：v5 套件 **27/27**；mock 从零试跑 8/8 success（15.8s）、矢量+渐变 5/5 success（10.5s，
+`page_crop`×2、`master_gradient` 背景、lint 12/12、0 violations、0 evidence issues）；人工检查渲染
+contact sheet 无溢出/截断；Windows 平台目录预检 **14/14（14.2s）**。包 26 文件 375,826 bytes。
+真实公版论文/base-Agent 对照与平台隐藏案例仍未验证；未提交平台。
+
 ## v5.0.0（2026-12-25，本地五项边界补强；已推送 GitHub，未提交平台）
 
 按用户确认的五步顺序实现并本地验证，不新增平台提交：

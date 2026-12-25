@@ -128,6 +128,13 @@ if os.path.exists(DECK):
 # ---- lint + evidence map ----------------------------------------------------
 _run("lint", "07_consistency_lint.py",
      [DECK, WORKDIR, os.path.join(WORKDIR, "template_report.json")])
+# Refresh the OUTDIR copy before 06 reads it: a previous run in the same
+# output directory must not poison the evidence map with stale lint failures.
+try:
+    shutil.copyfile(os.path.join(WORKDIR, "consistency_report.json"),
+                    os.path.join(OUTDIR, "consistency_report.json"))
+except Exception:
+    pass
 ev_args = [os.path.join(WORKDIR, "mainline.json"), final_spec,
            os.path.join(WORKDIR, "build_log.json"), os.path.join(OUTDIR, "render_report.json"),
            os.path.join(OUTDIR, "evidence_map.json")]

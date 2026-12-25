@@ -116,8 +116,9 @@ PowerPoint COM 渲染夹具、同一 v2 实测器（`BENCHMARK.md`，`bohrium/lo
   模型 31.92pt vs 实测 31.2pt（偏保守），0 violations，A30 用真实 soffice 校验；② base-Agent
   对照协议与 `compare_agents.py`（85 分自动 + 15 分盲评，≥3 次重复 median/IQR；仅合成自测通过，
   真实 base 未运行）；③ 矢量/扫描页按题注裁切 `page_crop`（整页图排除、needs_review）A31；④
-  渐变/图片/版式级背景解析与保存回填 A32；⑤ 原生多行表头/合并单元格表格 A33。v5 全套
-  A7–A33 **26/26 通过**，主案例 09 `FINALIZE_SUCCESS`（8/8、lint 12/12、0 violations、0 evidence issues）。
+  渐变/图片/版式级背景解析与保存回填 A32；⑤ 原生多行表头/合并单元格表格 A33；⑥ 图片占位符
+  清理 A34。v5 全套 A7–A34 **27/27 通过**，Agent 从零试跑 mock 8/8 与矢量+渐变 5/5 均
+  `FINALIZE_SUCCESS`（lint 12/12、0 violations、0 evidence issues）。
 - 已知边界：字体度量依赖本机字体文件，容器字体不同则回退并记录，误差阈值放宽到 15%；
   LibreOffice 行高已在 Windows 26.8 校准（1.20×字号），Ubuntu GitHub Actions 平台目录预检已通过
   （mock 资产）；平台隐藏案例仍可能不同；修复循环实现 R1/R2/R3；表格不支持与图同页（记 deviation），

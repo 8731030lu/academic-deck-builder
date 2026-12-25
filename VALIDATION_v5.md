@@ -1,4 +1,4 @@
-# v5 验证报告（五项边界补强；本地验证，未提交平台、未推送 GitHub）
+# v5 验证报告（五项边界补强 + Agent 端到端试跑；Windows/Ubuntu 本地验证，未提交平台）
 
 日期：2026-12-25
 基线：v4 本地 22/22、主案例 success；平台最新仍为 v3 attempt 172242（71.0/100，partial，配额 3/5）。
@@ -17,7 +17,7 @@
 | 5 复杂表格 | `pptxlib.py`、`04_deck_build.py`、`06_evidence_map.py` | `headers` 支持二维多行表头；`merges` 支持 0 基矩形合并（先 merge 后填字）；`align`、`font_size`；04 迭代估算字号 8–16pt 与行高，超框记 `table_may_overflow`；06 展平表头做数字证据；`pptx_min` 兼容并退化文本 | A33 2 行表头+水平合并，`is_merge_origin/is_spanned` 通过、0 violations、表格数字证据通过；A27 回归通过 |
 | 文档/测试 | `SKILL.md`、`README.md`、`METHOD.md`、`CHANGE_LOG.md`、`SUBMISSION.md`、`BENCHMARK.md`、`AGENT_BENCHMARK.md`、`README` 目录、`run_v5_tests.py` | 更新到 v5；SKILL 保持单路径精简（9,468 B / 90 行）；补表头/合并、背景、题注裁切说明 | 人工核对 |
 
-包统计：`bohrium/v5/` 共 **26 个文本文件、372,444 bytes、最大 29,509 bytes（pptxlib.py）**；
+包统计：`bohrium/v5/` 共 **26 个文本文件、375,826 bytes、最大 29,686 bytes（04_deck_build.py）**；
 无二进制、无 `__pycache__`、无 token/密钥（正则扫描 0 命中）。
 
 ## 2. 真实 LibreOffice 校准（Windows LibreOffice 26.8.4.1）
@@ -37,14 +37,18 @@
 
 ## 3. 测试结果（`bohrium/local-test/test_report_v5.json`）
 
-- `python bohrium/local-test/run_v5_tests.py`：**A7–A33 共 26/26 通过**。
-- v4 回归 22 项全部通过（A7…A29）；新增 4 项：
+- `python bohrium/local-test/run_v5_tests.py`：**A7–A34 共 27/27 通过**。
+- v4 回归 22 项全部通过（A7…A29）；新增 5 项：
   - **A30_soffice_real**：真实 soffice 渲染，engine=soffice、页数匹配、0 violations、线跨度 0.90=0.90in；
   - **A31_caption_crop**：纯矢量 PDF 产生 `page_crop` 文件/bbox/needs_review；混合扫描 PDF 整页图被排除
     且题注裁切成功；
   - **A32_backgrounds**：渐变（stops≥2）、图片（均值+p10/p90 样本）、版式覆盖（layout_override=true）
     均正确解析，保存回填后 07 对比度 passed；
-  - **A33_complex_table**：2 行表头 + 1 个水平合并，原生表格、无 violations、证据映射成功。
+  - **A33_complex_table**：2 行表头 + 1 个水平合并，原生表格、无 violations、证据映射成功；
+  - **A34_figure_placeholder**：figure 角色使用“图片与标题”版式时清理空图片占位符、图片正常放置且
+    `no_empty_placeholders` 通过。
+- 同时增强回归：A31 增加矢量裁切宽度覆盖检查（短题注不得裁掉宽图）；A18 预置过期 lint 报告，
+  验证 09 在 06 前刷新 `consistency_report`、不会被旧输出污染。
 - 说明：A22 的 fake soffice 批处理已适配 05 新增的 `-env:UserInstallation` 参数；A24 等通过。
 
 ## 4. 平台目录预检（本地 Windows + 真实 soffice）
@@ -55,7 +59,7 @@
 并校验结果契约、产物、模板继承、页数与降级路径。
 
 - 结果：**PREFLIGHT_OK，14/14 检查通过**；`status=success`、`renderer=soffice`、8 页、
-  0 violations、`inheritance=true`、契约键完整、无 `__pycache__`，总耗时 13.5s
+  0 violations、`inheritance=true`、契约键完整、无 `__pycache__`，总耗时 14.2s（2026-12-25 补强后重跑）；
   （`bohrium/local-test/platform_preflight_report.json`）。
 - 降级路径：无渲染器时 05 返回 exit 2 + `render_unavailable` 且不生成假预览；
   `FORCE_PPTX_MIN=1` 构建 exit 0、`backend=pptx_min`。
@@ -104,11 +108,38 @@
   （main 与 tag `v5.0`）；`.github/workflows/linux-ci.yml` 已由仓库网页提交并运行成功
   （run 51739286431，53s），模板仍保留在 `ci/linux-ci.yml.template`。
 
-## 7. 结论
+## 7. Agent 从零试跑与提交前补强（2026-12-25）
+
+为验证 Agent 只拿 `case.json` 能否独立完成，清空预写 fixture，按 `SKILL.md` 走
+01→02→03→自行撰写 `mainline.json`/`deck_spec.json`→09（真实 Windows LibreOffice）：
+
+- **mock 案例**（8 页）：`status=success`、8/8、lint 12/12、render violations=0、
+  evidence issues=0；claims=24 全部有页定位、numbers_checked=12/missing=0；耗时 15.8s。
+  自写 spec 覆盖多行表头+合并单元格原生表格、pypdf 图、双栏图+要点；人工检查逐页 contact sheet
+  无溢出/截断。结果见 `dryrun_mock/output/result.json`。
+- **矢量+渐变案例**（5 页，新建 2 页纯矢量 PDF + 渐变背景模板）：`status=success`、5/5、
+  lint 12/12、violations=0、evidence issues=0；claims=12、numbers_checked=6/missing=0；
+  耗时 10.5s；背景识别 `source=master_gradient`、stops `0B1F3A/123B6B`；2 张图均为
+  `page_crop`（`needs_review=true`）；人工检查渐变/白字与裁切图完整。结果见
+  `dryrun_vector/output/result.json`，汇总见 `local-test/dryrun_summary_v5.json`。
+- **试跑发现并修复的 3 个缺陷**：
+  1. `02_pdf_inventory.py`：短题注按题注宽度裁切会截断宽矢量图（原 bbox x 102–353，修复后
+     30.6–581.4）。改为词级双栏判定、合并基线按空隙拆分题注组；单栏默认全宽，双栏才限定题注列，
+     并用重叠而非中心判定正文行。手工双栏矢量检查裁切 x 18–215（仅左栏），A31 增宽高覆盖断言。
+  2. `04_deck_build.py`：figure 角色落在“图片与标题”版式时标记使用占位符却插入普通图片，
+     留下空图片占位符导致 `no_empty_placeholders` 失败。改为移除空占位符并记录
+     `replaced_with_picture_shape`；新增 A34。
+  3. `09_finalize.py`：同一输出目录重跑时，06 会读到上一次残留的 `consistency_report`，
+     把已修复的 lint 失败带入 evidence map。改为 lint 后、06 前先刷新 OUTDIR 报告；A18
+     预置过期报告做回归。
+- 修复后重跑：v5 套件 **27/27**、mock/矢量试跑均 success、平台目录预检 **14/14（14.2s）**。
+
+## 8. 结论
 
 v5 按顺序补齐了上一轮列出的五项本地边界：真实 soffice 校准证明行高模型 1.20×字号与预测跨度
 在 Windows LO 26.8 上成立；矢量/扫描题注裁切、渐变/图片/版式背景、多行表头/合并表格均有
 可复现的自动化测试与诚实降级；base-Agent 对照交付了可执行工具与预注册规则，但没有伪造真实
-对照结果。v5 本地 26/26、主案例 success、Windows 平台目录预检 14/14 与 Ubuntu Linux CI 首轮
-通过表明回归稳定；Linux 预检基于合成资产，真实公版/隐藏案例与真实 base-Agent 对照仍待验证，
-是否使用剩余平台配额应结合后续真实案例结果决定。
+对照结果。提交前 Agent 从零试跑进一步修复了宽图裁切、空图片占位符与过期 lint 报告三个缺陷；
+修复后 v5 本地 **27/27**、两个从零试跑 success、Windows 平台目录预检 **14/14**，Ubuntu CI 需在
+本次补丁推送后复跑确认。Linux 预检基于合成资产，真实公版/隐藏案例与真实 base-Agent 对照
+仍待验证，是否使用剩余平台配额应结合后续真实案例结果决定。

@@ -392,7 +392,28 @@ def _caption_crops():
         if W <= 0 or H <= 0:
             continue
         lines = _cluster_lines(pg["words"])
-        caps = [ln for ln in lines if CAP_RE.search(ln["text"])]
+        # Split a merged baseline row on wide horizontal gaps (>8% page width)
+        # so a left-column caption is not merged with right-column body text.
+        caps = []
+        for ln in lines:
+            ws = sorted(ln["words"], key=lambda w: w[0])
+            groups, cur = [], []
+            for wd in ws:
+                if cur and wd[0] - max(x[2] for x in cur) > 0.08 * W:
+                    groups.append(cur)
+                    cur = [wd]
+                else:
+                    cur.append(wd)
+            if cur:
+                groups.append(cur)
+            for gw in groups:
+                if not gw:
+                    continue
+                text = " ".join(w[4] for w in gw)
+                if CAP_RE.search(text):
+                    caps.append({"words": gw, "text": text,
+                                 "x0": min(w[0] for w in gw), "x1": max(w[2] for w in gw),
+                                 "y0": min(w[1] for w in gw), "y1": max(w[3] for w in gw)})
         if not caps:
             continue
         tmp_base = os.path.join(fig_dir, "_crop_p%02d" % pno)
@@ -412,24 +433,52 @@ def _caption_crops():
                 continue
             refnum = m.group(1) or m.group(2)
             cap_y0 = cap["y0"]
-            # column bounds from caption extent, padded; full width for wide captions
-            x0 = max(0.03 * W, cap["x0"] - 8)
-            x1 = min(0.97 * W, cap["x1"] + 8)
-            if x1 - x0 < 0.25 * W:
-                x0, x1 = 0.05 * W, 0.95 * W
             # find the last dense text line above the caption (body text, not axis ticks)
             dense = []
             for ln in lines:
                 if ln["y1"] >= cap_y0 - 12:
                     continue
-                cx = 0.5 * (ln["x0"] + ln["x1"])
-                if cx < x0 or cx > x1:
-                    continue
                 txt = ln["text"].strip()
                 if len(ln["words"]) >= 4 or len(txt) >= 24:
                     dense.append(ln)
-            if dense:
-                top = min(dense[-1]["y1"] + 6, cap_y0 - 12)
+            # Column bounds: default to full content width. Only when the page
+            # clearly has two text columns above the caption do we restrict to
+            # the caption's column; a short caption must not clip a wide figure.
+            # Word-level bboxes are used because pdftotext may merge left/right
+            # column lines sharing the same baseline into one text line.
+            cap_cx = 0.5 * (cap["x0"] + cap["x1"])
+            cap_w = cap["x1"] - cap["x0"]
+            words_above = [wd for ln in lines for wd in ln["words"]
+                           if wd[3] < cap_y0 - 12]
+            l_words = [wd for wd in words_above
+                       if 0.5 * (wd[0] + wd[2]) < 0.5 * W and wd[2] < 0.55 * W]
+            r_words = [wd for wd in words_above
+                       if 0.5 * (wd[0] + wd[2]) > 0.5 * W and wd[0] > 0.45 * W]
+            cross_words = [wd for wd in words_above
+                           if wd[0] < 0.5 * W and wd[2] > 0.5 * W]
+            mid_words = [wd for wd in words_above
+                         if 0.44 * W < 0.5 * (wd[0] + wd[2]) < 0.56 * W]
+            total_words = len(words_above)
+            two_col = (len(l_words) >= 8 and len(r_words) >= 8 and total_words > 0
+                       and len(cross_words) <= max(4, 0.12 * total_words)
+                       and len(mid_words) <= max(2, 0.10 * total_words))
+            if cap_w > 0.55 * W or not two_col:
+                x0, x1 = 0.05 * W, 0.95 * W
+            else:
+                col_words = l_words if cap_cx < 0.5 * W else r_words
+                if col_words:
+                    x0 = min(cap["x0"], min(wd[0] for wd in col_words)) - 8
+                    x1 = max(cap["x1"], max(wd[2] for wd in col_words)) + 8
+                else:
+                    x0, x1 = max(0.03 * W, cap["x0"] - 12), min(0.97 * W, cap["x1"] + 12)
+                x0 = max(0.03 * W, x0)
+                x1 = min(0.97 * W, x1)
+                if (x1 - x0) < 0.25 * W:
+                    x0, x1 = 0.05 * W, 0.95 * W
+            dense_top = [ln for ln in dense
+                         if ln["x1"] > x0 + 4 and ln["x0"] < x1 - 4]
+            if dense_top:
+                top = min(dense_top[-1]["y1"] + 6, cap_y0 - 12)
             else:
                 top = max(0.04 * H, cap_y0 - 0.50 * H)
             bottom = max(top + 24, cap_y0 - 5)

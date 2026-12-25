@@ -529,8 +529,13 @@ for idx, ss in enumerate(slides_spec):
         else:
             rec["decisions"]["figures"] = "R-FIG-COVER" if figs[0].get("fit") == "cover" else "R-FIG-CONTAIN"
         if mode == "picture_ph" and n == 1:
-            rec["picture_ph_used"] = True
-            used_pic_ph = True
+            # The picture is inserted as a regular picture shape inside the
+            # picture-placeholder rectangle; the empty placeholder itself must
+            # still be removed (v5 fix: previously it was left behind and
+            # triggered no_empty_placeholders lint failure).
+            rec["picture_ph_used"] = False
+            rec["decisions"]["picture_placeholder"] = "replaced_with_picture_shape"
+            used_pic_ph = False
         else:
             rec["deviations"].append("picture_placeholder_missing")
         for i, fig in enumerate(figs):

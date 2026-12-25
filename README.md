@@ -100,10 +100,10 @@ python3 $S/09_finalize.py /input/case.json /app/work/deck_spec.json /input/tpl.p
 - 本地合成主案例（8 页，经 09_finalize）：`status=success`、渲染 8/8、violations=0、
   token 覆盖率 1.0、lint 12/12、evidence issues=0（28 claims 全部完成页级核对、numbers_missing=0）、
   预测-实测行跨度误差 0.1%。
-- v5 测试 A7–A33：**26/26 通过**（v4 22 项全回归 + A30 真实 LibreOffice 渲染与行跨度校验 +
-  A31 矢量/混合扫描页题注裁切 + A32 渐变/图片/版式级背景 + A33 多行表头与合并单元格）。
-  本地主案例 09 重新运行 `FINALIZE_SUCCESS`（8/8 页、lint 12/12、0 violations、0 evidence issues，
-  耗时约 12.6s）。
+- v5 测试 A7–A34：**27/27 通过**（v4 22 项全回归 + A30 真实 LibreOffice 渲染与行跨度校验 +
+  A31 矢量/混合扫描页题注裁切 + A32 渐变/图片/版式级背景 + A33 多行表头与合并单元格 +
+  A34 图片占位符清理）。Agent 从零试跑：mock 8/8 `FINALIZE_SUCCESS`（15.8s）、
+  矢量+渐变 5/5 `FINALIZE_SUCCESS`（10.5s），人工检查渲染页无溢出/截断。
 - 真实 LibreOffice 校准：Windows LibreOffice 26.8.4.1 实测 14/18/20/24pt 行距因子均为 **1.20×字号**，
   段落 pitch 实测 31.2pt vs 模型 31.92pt（偏保守），真实 soffice 渲染 0 violations；数据见
   `references/CALIBRATION.md` 与 `bohrium/local-test/calibration_soffice.json`。Ubuntu GitHub
