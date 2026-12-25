@@ -108,8 +108,14 @@ python3 $S/09_finalize.py /input/case.json /app/work/deck_spec.json /input/tpl.p
   段落 pitch 实测 31.2pt vs 模型 31.92pt（偏保守），真实 soffice 渲染 0 violations；数据见
   `references/CALIBRATION.md` 与 `bohrium/local-test/calibration_soffice.json`。Linux 容器版本/字体
   仍属未实测边界。
+- 本地平台目录预检：`platform_preflight.py` 在隔离目录（`skills/weekly-skill`、`input`、
+  `work`、`output`）用真实 Windows soffice 跑通 01→02→03→`09_finalize`，14/14 项通过，
+  `status=success`、8 页、0 violations，并验证无渲染器诚实降级与 `FORCE_PPTX_MIN` 兜底。
+- GitHub：v5.0.0 已推送至 `8731030lu/academic-deck-builder`（main `a8ed9dd`，tag `v5.0`）；
+  Linux GitHub Actions 工作流模板在 `ci/linux-ci.yml.template`，因当前 token 缺少 `workflow`
+  scope 尚未激活为 `.github/workflows/linux-ci.yml`，Linux 容器真实运行仍待复跑。
 - 历史：v3 平台 attempt 172242 得分 71.0/100（partial）；v1 69.67、v2 72.0。v4/v5 仅本地验证，
-  **未提交平台、未推送 GitHub**；真实 base-Agent 对照实验未执行（仅提供协议与已通过合成自测的
+  **未提交平台**；真实 base-Agent 对照实验未执行（仅提供协议与已通过合成自测的
   `compare_agents.py`，naive baseline 不冒充 base Agent）。
 - 复现：本地 v5 套件 `python bohrium/local-test/run_v5_tests.py`（26 项，Windows + PowerPoint COM
   与真实 LibreOffice；报告 `test_report_v5.json`）；校准 `python bohrium/local-test/calibrate_soffice.py`；

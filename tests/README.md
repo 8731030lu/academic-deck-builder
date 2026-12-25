@@ -16,8 +16,11 @@ python tests/platform_preflight.py --skill . --assets tests/assets --fixtures te
 
 - 有 `soffice` 时自动使用真实 LibreOffice；同时验证无渲染器时诚实返回 `render_unavailable`
   以及 `FORCE_PPTX_MIN=1` 兜底；
-- GitHub Actions 工作流 `.github/workflows/linux-ci.yml` 在 Ubuntu 上安装
-  LibreOffice/poppler/Noto CJK 字体并运行同一预检，附 `compare_agents.py --selftest`。
+- GitHub Actions 工作流模板保存在 `ci/linux-ci.yml.template`（在 Ubuntu 上安装
+  LibreOffice/poppler/Noto CJK 字体并运行同一预检，附 `compare_agents.py --selftest`）。
+  当前仓库 token 无 `workflow` scope，无法直接推送 `.github/workflows/linux-ci.yml`；
+  启用方式：用 GitHub 网页新建该文件并粘贴模板内容，或换有 `workflow` 权限的 token 后
+  复制为 `.github/workflows/linux-ci.yml` 再推送。
 
 ## 运行 19 项历史回归（v3，A7–A26，Windows + PowerPoint COM）
 
