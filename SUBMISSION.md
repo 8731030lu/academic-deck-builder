@@ -111,7 +111,7 @@ PowerPoint COM 渲染夹具、同一 v2 实测器（`BENCHMARK.md`，`bohrium/lo
   FIT_RATIO 0.92 留渲染余量；max-slides 下新增 R2 紧凑 11/10/10pt；06 页码变体与不可靠页
   warning 降级（result 增 evidence_warnings）；新增原生可编辑表格（表头 accent、表格 claim 页级核对）；
   04b 保留 subtitle 与多图 figures[]；v4 测试 A7–A29 22/22，主案例 09 仍 success。
-- v5（本地验证，未提交平台/未推送）：在 v4 基础上完成五项边界补强——① 真实 Windows LibreOffice
+- v5（本地验证，已推送 GitHub，未提交平台）：在 v4 基础上完成五项边界补强——① 真实 Windows LibreOffice
   26.8.4.1 校准：14/18/20/24pt 行距因子均 1.20×字号，4 行跨度预测 0.90in=实测 0.90in，段落 pitch
   模型 31.92pt vs 实测 31.2pt（偏保守），0 violations，A30 用真实 soffice 校验；② base-Agent
   对照协议与 `compare_agents.py`（85 分自动 + 15 分盲评，≥3 次重复 median/IQR；仅合成自测通过，

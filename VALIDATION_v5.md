@@ -89,7 +89,7 @@
   `table_may_overflow`，仍依赖 05 实测与人工精简；表格仍不与图片同页（会被跳过并记 deviation）。
 - **平台/GitHub**：本轮按用户要求**未提交平台**；v3 仍为最新平台提交
   （attempt 172242，71.0 partial，配额 3/5，剩余 2 次）。GitHub 仓库已同步 v5.0.0
-  （main `a8ed9dd`，tag `v5.0`）；Linux Actions 工作流模板位于 `ci/linux-ci.yml.template`，
+  （main 与 tag `v5.0`）；Linux Actions 工作流模板位于 `ci/linux-ci.yml.template`，
   因 workflow scope 限制未激活。
 
 ## 7. 结论

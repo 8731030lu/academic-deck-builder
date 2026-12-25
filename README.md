@@ -111,7 +111,7 @@ python3 $S/09_finalize.py /input/case.json /app/work/deck_spec.json /input/tpl.p
 - 本地平台目录预检：`platform_preflight.py` 在隔离目录（`skills/weekly-skill`、`input`、
   `work`、`output`）用真实 Windows soffice 跑通 01→02→03→`09_finalize`，14/14 项通过，
   `status=success`、8 页、0 violations，并验证无渲染器诚实降级与 `FORCE_PPTX_MIN` 兜底。
-- GitHub：v5.0.0 已推送至 `8731030lu/academic-deck-builder`（main `a8ed9dd`，tag `v5.0`）；
+- GitHub：v5.0.0 已推送至 `8731030lu/academic-deck-builder`（main 与 tag `v5.0`）；
   Linux GitHub Actions 工作流模板在 `ci/linux-ci.yml.template`，因当前 token 缺少 `workflow`
   scope 尚未激活为 `.github/workflows/linux-ci.yml`，Linux 容器真实运行仍待复跑。
 - 历史：v3 平台 attempt 172242 得分 71.0/100（partial）；v1 69.67、v2 72.0。v4/v5 仅本地验证，

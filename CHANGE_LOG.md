@@ -1,6 +1,6 @@
 # CHANGE_LOG.md — 版本记录
 
-## v5.0.0（2026-12-25，本地五项边界补强；未提交平台、未推送 GitHub）
+## v5.0.0（2026-12-25，本地五项边界补强；已推送 GitHub，未提交平台）
 
 按用户确认的五步顺序实现并本地验证，不新增平台提交：
 
@@ -33,7 +33,7 @@
 
 **验证**：v5 套件 A7–A33 共 **26/26 通过**；主案例 09 重跑 `FINALIZE_SUCCESS`（8/8 页、
 lint 12/12、0 violations、0 evidence issues、12.6s）。真实 base-Agent 对照与 Linux 容器
-LibreOffice/字体仍属未验证边界；未提交平台、未推送 GitHub。
+LibreOffice/字体仍属未验证边界；已推送 GitHub（main 与 tag `v5.0`），未提交平台。
 
 ## v4.0.0（2026-12-21，本地聚焦改进；未提交平台、未推送 GitHub）
 
