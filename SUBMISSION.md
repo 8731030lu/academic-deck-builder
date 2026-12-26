@@ -113,7 +113,7 @@ PowerPoint COM 渲染夹具、同一 v2 实测器（`BENCHMARK.md`，`bohrium/lo
   FIT_RATIO 0.92 留渲染余量；max-slides 下新增 R2 紧凑 11/10/10pt；06 页码变体与不可靠页
   warning 降级（result 增 evidence_warnings）；新增原生可编辑表格（表头 accent、表格 claim 页级核对）；
   04b 保留 subtitle 与多图 figures[]；v4 测试 A7–A29 22/22，主案例 09 仍 success。
-- v6（本地验证，未提交平台/未推送）：v4 脚本基线 + 恢复旧 deck 适配主路径（SKILL Step 0/2，
+- v6（本地验证与 Ubuntu CI 验证，未提交平台）：v4 脚本基线 + 恢复旧 deck 适配主路径（SKILL Step 0/2，
   `meta.adapted`/`adapt_map.json` 证据链）+ 新增 `spec_preflight.py` 09 前预校验（页数=目标、
   src/notes/图片/表格/旧 deck 适配）；v6 测试 A7–A32 25/25，真实 `Attention Is All You Need`
   论文+模板 9 页与旧 deck 3 页案例均经真实 LibreOffice 渲染 `FINALIZE_SUCCESS`（9/9、lint 12/12、

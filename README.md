@@ -4,7 +4,8 @@
 渲染件与逐页证据映射。v6 以 v4 脚本为基线（保留 v3 平台最高分路线的全部安全机制），
 **恢复旧 deck 适配为显式主路径**并新增 `spec_preflight.py` 预校验；同时保留 v4 的减负入口、
 8% 渲染余量、紧凑重排、证据 warning/issue 分层、原生表格与背景感知。**v6 仅完成本地与真实材料
-验证，尚未提交平台、尚未推送 GitHub；v3 平台评分快照保持原样。**
+验证，尚未提交平台；v6 已推送 GitHub `v6-candidate` 分支并通过 Ubuntu Actions CI（真实 soffice）；
+v3 平台评分快照保持原样。**
 
 - **真实字体度量**（`layout_metrics.py`）：字体文件索引 + fc-match + CJK 字宽探针（U+4E2D 实测）
   → Pillow/FreeType 实测字符宽度，按真实占位符宽度计算换行与块高；
@@ -118,8 +119,9 @@ python3 $S/09_finalize.py /input/case.json /app/work/deck_spec.json /input/tpl.p
   `FINALIZE_SUCCESS`（3/3、`adapted=true`、`adapt_map.json`/`deck_spec.adapted.json` 已复制）。
 - v4 历史：A7–A29 22/22；v4 仅本地验证未提交。v3 历史：A7–A26 19/19；平台 attempt 172242
   得分 71.0/100（partial）。v5.0.1 平台 attempt 181180 得分 69.3333（partial，较 v2/v3 下降），
-  因此 v6 回到 v4/v3 最高分基线并恢复旧 deck 主路径；**v6 未提交平台、未推送 GitHub**，
-  真实基础 Agent 对照实验仍是未验证边界。
+  因此 v6 回到 v4/v3 最高分基线并恢复旧 deck 主路径；**v6 未提交平台**，已推送 GitHub
+  `v6-candidate` 分支并通过 Ubuntu Actions CI（run `51952771665`，真实 soffice，普通+旧 deck
+  clean-room 与 platform_preflight 均通过），真实基础 Agent 对照实验仍是未验证边界。
 - 仓库内复现：`python tests/make_test_assets.py && python tests/run_tests.py`（Windows +
   PowerPoint COM；详见 `tests/README.md`）；`python tests/benchmark.py` 复现 B0 朴素 vs
   当前 Skill 的合成对照（输出 `tests/_bench/bench_summary.json`）。
