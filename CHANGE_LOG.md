@@ -1,60 +1,37 @@
 # CHANGE_LOG.md — 版本记录
 
-## v5.0.1（2026-12-25，Agent 端到端试跑补强；未提交平台）
+## v6.0.0（2026-12-26，候选；未提交平台、未推送 GitHub）
 
-提交前从零试跑（清空 fixture，只给 `case.json`，按 SKILL 走 01/02/03→Agent 自写 mainline/spec→09）
-覆盖 mock 8 页与新建矢量+渐变 5 页；发现并修复 3 个缺陷：
+v5.0.1 平台 attempt 181180 得分 69.3333（partial，harbor_errors=0），低于 v2 72.0 / v3 71.0；
+复盘认为 v5 的复杂化功能与精简 SKILL 遗漏旧 deck 主路径稀释了收益。v6 不继续叠加高风险功能，
+回到 **v4 脚本（v3 安全机制的本地精炼版）+ 恢复旧 deck 适配主路径 + spec 预校验**：
 
-1. `02_pdf_inventory.py`：短题注按题注宽度裁切会截断宽矢量图。改为词级双栏判定 + 合并基线按空隙
-   拆分题注组；单栏默认全宽，双栏才限定题注列，正文行改用水平重叠判定。A31 增加矢量裁切宽度断言；
-   手工双栏矢量测试裁切仅限左栏（x 18–215）。
-2. `04_deck_build.py`：figure 角色使用“图片与标题”版式时，标记使用占位符却插入普通图片，留下空
-   图片占位符导致 `no_empty_placeholders` 失败。改为移除空占位符、记录 `replaced_with_picture_shape`；
-   新增 A34。
-3. `09_finalize.py`：同一输出目录重跑时 06 会读到过期 `consistency_report`，把已修复 lint 失败带入
-   evidence map。改为 lint 后、06 前刷新 OUTDIR 报告；A18 预置过期报告做回归。
-
-验证：v5 套件 **27/27**；mock 从零试跑 8/8 success（15.8s）、矢量+渐变 5/5 success（10.5s，
-`page_crop`×2、`master_gradient` 背景、lint 12/12、0 violations、0 evidence issues）；人工检查渲染
-contact sheet 无溢出/截断；Windows 平台目录预检 **14/14（14.2s）**。包 26 文件 377,590 bytes。
-真实公版论文/base-Agent 对照与平台隐藏案例仍未验证；未提交平台。
-
-## v5.0.0（2026-12-25，本地五项边界补强；已推送 GitHub，未提交平台）
-
-按用户确认的五步顺序实现并本地验证，不新增平台提交：
-
-1. **真实 LibreOffice 行高校准**：安装 Windows LibreOffice 26.8.4.1，`calibrate_soffice.py`
-   用真实 soffice 渲染 6 页校准 deck + `pdftotext -bbox` 实测：14/18/20/24pt 行距因子均为
-   **1.20×字号**；4 行段落预测跨度 0.90in = 实测 0.90in；段落 pitch 模型 31.92pt vs 实测 31.2pt
-   （模型偏保守 2.3%）；0 render violations。新增 A30 真实 soffice 测试（engine/页数/0 violations/
-   线跨度容差），05 增加 `SOFFICE_BIN` 与每输出目录独立 `-env:UserInstallation` profile 避免锁冲突；
-   数据与 Linux 残余风险写入 `references/CALIBRATION.md`。
-2. **base-Agent 对照评测工具与预注册规则**：`tests/compare_agents.py`（仓库 `tests/`；本地副本
-   `bohrium/local-test/compare_agents.py`）支持读取成对运行目录、递归定位产物、输出 JSON/Markdown、
-   重复运行 median/IQR，并通过合成自测（SELFTEST_OK；仅验证管线）。`AGENT_BENCHMARK.md` 预注册
-   同模型/同工具/同预算/≥3 次重复协议与 85 分自动 + 15 分盲评 rubric；本地无 base Agent API，
-   未伪造 base 分数，naive baseline 不冒充 base Agent。
-3. **矢量/扫描图题注裁切回退**：02 解析 `pdftotext -bbox` 文字行定位 `Fig./Figure/图 N` 题注，
-   从 150dpi 整页 PNG 裁切题注上方区域；记录 `source=page_crop`、`bbox_source=caption_anchor`、
-   `needs_review=true`/`confidence=0.5`；整页图片（>75% 页面）记入 `full_page_images` 并从 figures
-   排除；已有真实图片的页面跳过裁切；A31 用纯矢量 PDF（matplotlib vector）与全页栅格+文字混合 PDF
-   验证裁切文件与排除逻辑。
-4. **渐变/图片/版式级背景解析**：`common.read_theme_and_bg` 支持 solid/scheme/bgRef、gradFill
-   （stops + 均值）、blipFill（图片均值 + 亮度 p10/p90 样本）与 master→layout→slide 层次；
-   04 按每页版式背景生成颜色（按全部样本最坏对比度选择候选字色），07 lint 按逐页背景核对对比度；
-   python-pptx 保存会丢失 gradient/image 背景，新增 `restore_template_backgrounds` 在保存后回填
-   master/layout `<p:bg>`、图片关系与媒体（并补 png content type）；A32 验证三种背景模板均
-   `build/lint` 通过且标题用白字、对比度通过。
-5. **复杂表格**：`pptxlib.add_table` 支持二维 `headers`（多行表头）、`merges` 合并单元格
-   （先 merge 后填字）、`align`、`font_size`；04 按列宽/文本长度迭代估算字号（8–16pt）与行高，
-   超框记 `table_may_overflow`；06 展平多行表头做数字证据；`pptx_min` 兼容新参数并退化为文本；
-   A33 验证 2 行表头 + 水平合并（`is_merge_origin`/`is_spanned`）、0 violations 与证据映射。
-
-**验证**：v5 套件 A7–A33 共 **26/26 通过**；主案例 09 重跑 `FINALIZE_SUCCESS`（8/8 页、
-lint 12/12、0 violations、0 evidence issues、12.6s）；平台目录预检 `PREFLIGHT_OK 14/14`
-（Windows 真实 soffice）；Ubuntu GitHub Actions 首轮预检通过（run 51739286431，53s，
-真实 Linux soffice，14/14）。真实 base-Agent 对照仍属未验证边界；已推送 GitHub
-（main 与 tag `v5.0`），未提交平台。
+- **旧 deck 适配恢复为主路径**：`SKILL.md` Step 0 读取 `case.json`，识别 `existing_deck`/
+  `existingDeck`/`start_deck` 等字段；Step 2 强制 `04b_deck_adapt.py <existing.pptx> /app/work`，
+  保留 `meta.adapted=true`、`meta.source_existing_deck`、每页 `adapted_from` 与 `adapt_map.json`；
+  04b 同时写出 `deck_spec.adapted.json` 骨架副本，并统一使用绝对工作目录/图片路径。
+- **新增 `spec_preflight.py`**：09 前校验 slide 数等于 case 目标、role 合法、标题/内容页 `title_src`、
+  bullet `src`（closing 豁免）、`note`、图片文件/ref/caption/src、table 结构（禁止与图同页）、
+  existing deck 是否经过 04b 适配（`meta.adapted` + `adapt_map.json`）；真实论文/旧 deck/普通
+  页面路径按 `workdir`/spec/case 目录/当前目录解析相对路径；输出 `SPEC_PREFLIGHT_OK/FAIL`
+  与 `spec_preflight_report.json`，错误必须清零才能进入 09。
+- **修复从 v5 回移**：04 图片占位符页不再留下空占位符（`picture_ph_used=false`，图片用普通
+  图片 shape 放入占位符区域）；09 在 06 前刷新 `OUTDIR/consistency_report.json`，避免同目录重跑
+  读到旧 lint 报告；09 复制 `adapt_map.json`/`deck_spec.adapted.json`/`spec_preflight_report.json`，
+  并在 `result.json` 记录 `main_result.adapted` 与 `adapt_map`。
+- **图页版式选择**：04 的 figure 角色优先 `Title Only`/`仅标题`（无则回退 Picture with Caption），
+  使图页标题在顶部、图区更大；真实论文验证中两图页由上下堆叠改为并排。
+- **验证**：v6 本地套件 A7–A32 **25/25 通过**（v4 22 项全回归 + A30 preflight 正/反例 +
+  A31 旧 deck `04b→preflight→09` 成功 + A32 真实论文/模板 9 页成功）。真实材料手工验证：
+  `Attention Is All You Need`（15 页 PDF）+ 真实模板，09 `FINALIZE_SUCCESS`（9/9 页、lint 12/12、
+  0 violations、0 evidence issues、27 claims 页级核对、19 个数字核对、0 missing）；旧 deck 适配
+  3 页案例 `FINALIZE_SUCCESS`（`adapted=true`）。真实渲染使用 LibreOffice 26.8。
+- **干净环境冷启动**：`bohrium/local-test/run_v6_cleanroom.py` 将 v6 复制到隔离的
+  `skills/weekly-skill`，只用新 `input/work/output`、无预生成报告，经真实 soffice 跑通
+  真实论文 9 页（27 claims/19 numbers/0 missing）与旧 deck 3 页（未填骨架 preflight 返回 1；
+  `adapted=true`）；并在同一输出目录写入伪造旧 lint 报告后重跑 09，确认报告刷新且仍 success。
+- **未做**：未提交平台（配额 remaining=1，保留）；未推送 GitHub；v3 平台评分快照未改动；
+  真实基础 Agent 对照、容器内字体行高校准仍待平台验证。
 
 ## v4.0.0（2026-12-21，本地聚焦改进；未提交平台、未推送 GitHub）
 

@@ -127,28 +127,11 @@ if PDF_ARG and os.path.exists(PDF_ARG):
         report["render_engine"] = "external_pdf"
     report["pdf"] = pdf_path
 else:
-    soffice = None
-    _sb = os.environ.get("SOFFICE_BIN")
-    if _sb and os.path.exists(_sb):
-        soffice = _sb
-    if not soffice:
-        soffice = which(["soffice", "libreoffice"])
+    soffice = which(["soffice", "libreoffice"])
     hook = os.environ.get("RENDER_HOOK")
     if soffice:
-        # Isolate the LibreOffice user profile per output dir: avoids profile
-        # locks when several renders run back-to-back, and keeps runs hermetic.
-        try:
-            from pathlib import Path
-            prof = Path(os.path.join(OUTDIR, ".lo_profile")).resolve()
-            prof.mkdir(parents=True, exist_ok=True)
-            user_install = "-env:UserInstallation=" + prof.as_uri()
-        except Exception:
-            user_install = None
-        cmd = [soffice, "--headless", "--norestore"]
-        if user_install:
-            cmd.append(user_install)
-        cmd += ["--convert-to", "pdf", "--outdir", OUTDIR, DECK]
-        code, out, err = run(cmd, timeout=300)
+        code, out, err = run([soffice, "--headless", "--norestore", "--convert-to", "pdf",
+                              "--outdir", OUTDIR, DECK], timeout=300)
         got = os.path.exists(pdf_path)
         if not got:
             base = os.path.splitext(os.path.basename(DECK))[0] + ".pdf"

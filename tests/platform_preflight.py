@@ -28,7 +28,7 @@ import time
 import zipfile
 
 SKIP_DIRS = {".git", "tests", "__pycache__", "_bench", "_out", "_work",
-             "work", "output", ".pytest_cache"}
+             "work", "output", ".pytest_cache", "preflight_run"}
 BINARY_EXTS = {".pyc", ".pyo", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".pptx",
                ".zip", ".exe", ".dll", ".so", ".bin"}
 
@@ -202,7 +202,13 @@ def main(argv=None):
                            [case["paper"], work_dir, "--no-previews"], root, env, 300)
     steps["03"] = run_step(os.path.join(s, "03_template_inspect.py"),
                            [template_path, work_dir], root, env, 180)
-    if all(steps[k]["code"] == 0 for k in ("01", "02", "03")):
+    preflight_path = os.path.join(s, "spec_preflight.py")
+    has_spec_preflight = os.path.exists(preflight_path)
+    if has_spec_preflight and all(steps[k]["code"] == 0 for k in ("01", "02", "03")):
+        steps["preflight"] = run_step(preflight_path,
+                                      [case_path, spec_path, "--workdir", work_dir],
+                                      root, env, 180)
+    if all(steps[k]["code"] == 0 for k in steps):
         steps["09"] = run_step(os.path.join(s, "09_finalize.py"),
                                [case_path, spec_path, template_path, out_dir, work_dir],
                                root, env, 600)
@@ -244,6 +250,18 @@ def main(argv=None):
     }
     if soffice:
         checks["real_soffice_used"] = rend.get("render_engine") == "soffice"
+    if has_spec_preflight:
+        pre_rep = _load(os.path.join(work_dir, "spec_preflight_report.json"), {}) or {}
+        checks["spec_preflight_passed"] = (
+            steps.get("preflight", {}).get("code") == 0
+            and pre_rep.get("status") in ("pass", "warn")
+            and (pre_rep.get("counts") or {}).get("errors") == 0
+            and os.path.exists(os.path.join(out_dir, "spec_preflight_report.json"))
+        )
+        report["preflight_report"] = {
+            "status": pre_rep.get("status"), "counts": pre_rep.get("counts"),
+            "output_copied": os.path.exists(os.path.join(out_dir, "spec_preflight_report.json")),
+        }
     report["result_summary"] = {
         "status": res.get("status"), "case_id": res.get("case_id"),
         "slide_count": res.get("slide_count"), "deck_slides": n_slides, "pages": n_pages,
@@ -287,6 +305,26 @@ def main(argv=None):
                                               bl_min.get("backend") == "pptx_min")
         report["fallback_pptx_min"] = {"step": r_min, "backend": bl_min.get("backend"),
                                        "deviations": bl_min.get("deviations")}
+
+    # v6-only full clean-room (normal + existing deck) if the test is present
+    cleanroom_script = os.path.join(skill_src, "tests", "linux_v6_cleanroom.py")
+    if has_spec_preflight and os.path.exists(cleanroom_script):
+        clean_out = os.path.join(root, "linux_v6_cleanroom.json")
+        r_clean = run_step(cleanroom_script,
+                           ["--skill", skill_src, "--assets", assets,
+                            "--fixtures", fixtures, "--out", clean_out],
+                           root, env, 900)
+        clean_rep = _load(clean_out, {}) or {}
+        checks["v6_cleanroom_ok"] = (r_clean["code"] == 0 and clean_rep.get("all_ok") is True)
+        report["v6_cleanroom"] = {
+            "step": r_clean,
+            "all_ok": clean_rep.get("all_ok"),
+            "package": clean_rep.get("package"),
+            "cases": {k: {"ok": v.get("ok"), "result": v.get("result"),
+                          "preflight": v.get("preflight"),
+                          "unfilled_preflight_code": v.get("unfilled_preflight_code")}
+                      for k, v in (clean_rep.get("cases") or {}).items()},
+        }
 
     report["checks"] = checks
     report["ok"] = all(bool(v) for v in checks.values())

@@ -22,8 +22,8 @@ if _THIS not in sys.path:
 import pptxlib  # noqa: E402
 from common import save_json  # noqa: E402
 
-EXISTING = sys.argv[1]
-WORKDIR = sys.argv[2] if len(sys.argv) > 2 else "/app/work"
+EXISTING = os.path.abspath(sys.argv[1])
+WORKDIR = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else "/app/work"
 os.makedirs(WORKDIR, exist_ok=True)
 
 if not os.path.exists(EXISTING):
@@ -159,6 +159,7 @@ spec = {
     "slides": slides_spec,
 }
 save_json(os.path.join(WORKDIR, "deck_spec.json"), spec)
+save_json(os.path.join(WORKDIR, "deck_spec.adapted.json"), spec)
 save_json(os.path.join(WORKDIR, "adapt_map.json"), {"deck": EXISTING, "slides": adapt_map})
 print("DECK_ADAPT_OK %s" % os.path.join(WORKDIR, "deck_spec.json"))
 print("  slides=%d images=%d" % (

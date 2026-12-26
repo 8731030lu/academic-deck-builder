@@ -523,28 +523,15 @@ class PptxSlide(object):
                 "aspect_ratio_error": round(err, 5), "src_w": iw, "src_h": ih}
 
     def add_table(self, headers, rows, x, y, w, h, size_pt=12, color="1F1F1F",
-                  accent="4472C4", bg="FFFFFF", latin=None, ea=None, col_widths=None,
-                  merges=None, align=None, font_size=None):
-        """Add an editable native table; supports multi-row headers and merges.
-
-        headers: [h1, h2] (one header row) or [[h1, h2], [h3, h4]] (multi-row).
-        merges: [{r1, c1, r2, c2}, ...] 0-based over header+body rows.
-        align: "l"|"c"|"r" or per-column list.
-        """
+                  accent="4472C4", bg="FFFFFF", latin=None, ea=None, col_widths=None):
+        """Add an editable native table; header uses template accent color."""
         from pptx.util import Inches
         from pptx.dml.color import RGBColor
-        from pptx.enum.text import PP_ALIGN
 
-        if headers and isinstance(headers[0], (list, tuple)):
-            hrows = [[str(c) for c in r] for r in headers]
-        elif headers:
-            hrows = [[str(c) for c in headers]]
-        else:
-            hrows = []
+        headers = [str(v) for v in (headers or [])]
         rows = [[str(c) for c in r] for r in (rows or [])]
-        all_rows = hrows + rows
-        ncols = max([len(r) for r in all_rows] + [1])
-        nrows = len(all_rows)
+        ncols = max([len(headers)] + [len(r) for r in rows] + [1])
+        nrows = len(rows) + 1
         shape = self._slide.shapes.add_table(nrows, ncols, Inches(x), Inches(y),
                                              Inches(w), Inches(h))
         table = shape.table
@@ -555,37 +542,6 @@ class PptxSlide(object):
                     table.columns[j].width = Inches(w * max(0.05, float(cwv)) / total)
                 except Exception:
                     pass
-        # normalize merges (clamp; skip invalid/single-cell)
-        covered = set()
-        merge_list = []
-        for mg in merges or []:
-            if not isinstance(mg, dict):
-                continue
-            try:
-                r1 = max(0, min(nrows - 1, int(mg.get("r1", 0))))
-                c1 = max(0, min(ncols - 1, int(mg.get("c1", 0))))
-                r2 = max(0, min(nrows - 1, int(mg.get("r2", r1))))
-                c2 = max(0, min(ncols - 1, int(mg.get("c2", c1))))
-            except Exception:
-                continue
-            if r1 > r2:
-                r1, r2 = r2, r1
-            if c1 > c2:
-                c1, c2 = c2, c1
-            if r1 == r2 and c1 == c2:
-                continue
-            if any((r, c) in covered for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)):
-                continue
-            merge_list.append((r1, c1, r2, c2))
-            for r in range(r1, r2 + 1):
-                for c in range(c1, c2 + 1):
-                    if (r, c) != (r1, c1):
-                        covered.add((r, c))
-        for r1, c1, r2, c2 in merge_list:
-            try:
-                table.cell(r1, c1).merge(table.cell(r2, c2))
-            except Exception:
-                pass
         accent_hex = (accent or "4472C4").upper()
         try:
             ar, ag, ab = int(accent_hex[0:2], 16), int(accent_hex[2:4], 16), int(accent_hex[4:6], 16)
@@ -593,28 +549,13 @@ class PptxSlide(object):
         except Exception:
             lum = 0.5
         head_font = "FFFFFF" if lum < 0.55 else "1F1F1F"
-        n_head = len(hrows)
-        head_h = min(0.34, max(0.24, 0.30 * h / max(1.0, nrows)))
-        body_h = min(0.42, max(0.20, (float(h) - head_h * n_head) / max(1, len(rows))))
-        for r in range(nrows):
-            try:
-                table.rows[r].height = Inches(head_h if r < n_head else body_h)
-            except Exception:
-                pass
-        use_size = int(font_size or size_pt)
-        if isinstance(align, str):
-            aligns = [align] * ncols
-        elif isinstance(align, (list, tuple)):
-            aligns = [str(a) for a in align] + ["l"] * ncols
-        else:
-            aligns = ["c" if r < 0 else "l" for r in range(ncols)]
-        amap = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "r": PP_ALIGN.RIGHT,
-                "left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
+        row_h = min(0.42, max(0.22, (float(h) - 0.34) / max(1, len(rows))))
+        table.rows[0].height = Inches(min(0.36, max(0.26, row_h)))
+        for i in range(1, nrows):
+            table.rows[i].height = Inches(row_h)
         for i in range(nrows):
-            vals = all_rows[i]
+            vals = headers if i == 0 else rows[i - 1]
             for j in range(ncols):
-                if (i, j) in covered:
-                    continue
                 text = vals[j] if j < len(vals) else ""
                 cell = table.cell(i, j)
                 cell.margin_left = Inches(0.05)
@@ -623,24 +564,18 @@ class PptxSlide(object):
                 cell.margin_bottom = Inches(0.02)
                 cell.vertical_anchor = 3  # middle
                 cell.fill.solid()
-                if i < n_head:
+                if i == 0:
                     cell.fill.fore_color.rgb = RGBColor.from_string(accent_hex if len(accent_hex) == 6 else "4472C4")
                 else:
                     cell.fill.fore_color.rgb = RGBColor.from_string((bg or "FFFFFF").upper())
                 tf = cell.text_frame
                 tf.word_wrap = True
                 p = tf.paragraphs[0]
-                if i >= n_head:
-                    try:
-                        p.alignment = amap.get(aligns[j].lower(), PP_ALIGN.LEFT)
-                    except Exception:
-                        pass
                 r = p.runs[0] if p.runs else p.add_run()
-                self._style_run(r, text, use_size, i < n_head,
-                                head_font if i < n_head else (color or "1F1F1F"), latin, ea)
-        return {"rows": len(rows), "header_rows": n_head, "cols": ncols,
-                "merges": len(merge_list), "x": round(x, 3), "y": round(y, 3),
-                "w": round(w, 3), "h": round(h, 3), "size_pt": use_size}
+                self._style_run(r, text, int(size_pt), i == 0,
+                                head_font if i == 0 else (color or "1F1F1F"), latin, ea)
+        return {"rows": len(rows), "cols": ncols, "x": round(x, 3), "y": round(y, 3),
+                "w": round(w, 3), "h": round(h, 3), "size_pt": int(size_pt)}
 
     def set_notes(self, text):
         try:
@@ -756,22 +691,16 @@ class MinSlideFacade(object):
         return None
 
     def add_table(self, headers, rows, x, y, w, h, size_pt=12, color="1F1F1F",
-                  accent="4472C4", bg="FFFFFF", latin=None, ea=None, col_widths=None,
-                  merges=None, align=None, font_size=None):
-        hlines = []
-        if headers and isinstance(headers[0], (list, tuple)):
-            hlines = [" | ".join(str(v) for v in r) for r in headers]
-        elif headers:
-            hlines = [" | ".join(str(v) for v in headers)]
-        lines = hlines + [" | ".join(str(c) for c in r) for r in (rows or [])]
-        paras = [{"text": ln, "level": 0, "bullet": False, "bold": i < max(1, len(hlines))}
+                  accent="4472C4", bg="FFFFFF", latin=None, ea=None, col_widths=None):
+        lines = [" | ".join(str(v) for v in (headers or []))]
+        lines += [" | ".join(str(c) for c in r) for r in (rows or [])]
+        paras = [{"text": ln, "level": 0, "bullet": False, "bold": i == 0}
                  for i, ln in enumerate(lines)]
-        self.add_textbox(x, y, w, h, paras, size_pt=int(font_size or size_pt), color=color,
+        self.add_textbox(x, y, w, h, paras, size_pt=size_pt, color=color,
                          latin=latin, ea=ea, name="TableText", align="l", bullet=False)
-        return {"rows": len(rows or []), "header_rows": max(1, len(hlines)),
-                "cols": len(headers or []), "merges": 0,
+        return {"rows": len(rows or []), "cols": len(headers or []),
                 "x": round(x, 3), "y": round(y, 3), "w": round(w, 3), "h": round(h, 3),
-                "size_pt": int(font_size or size_pt), "simplified": True}
+                "size_pt": int(size_pt), "simplified": True}
 
     def set_notes(self, text):
         self._slide.set_notes(text)

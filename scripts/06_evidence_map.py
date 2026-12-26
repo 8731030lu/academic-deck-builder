@@ -169,10 +169,7 @@ for s in spec.get("slides", []):
     if table_spec:
         cells = []
         for hv in table_spec.get("headers") or []:
-            if isinstance(hv, (list, tuple)):
-                cells.extend(str(c) for c in hv)
-            else:
-                cells.append(str(hv))
+            cells.append(str(hv))
         for rv in table_spec.get("rows") or []:
             if isinstance(rv, list):
                 cells.extend(str(c) for c in rv)

@@ -128,8 +128,8 @@ if os.path.exists(DECK):
 # ---- lint + evidence map ----------------------------------------------------
 _run("lint", "07_consistency_lint.py",
      [DECK, WORKDIR, os.path.join(WORKDIR, "template_report.json")])
-# Refresh the OUTDIR copy before 06 reads it: a previous run in the same
-# output directory must not poison the evidence map with stale lint failures.
+# Refresh OUTDIR copy before 06 reads it; a stale report from an earlier run
+# must not contaminate the evidence map.
 try:
     shutil.copyfile(os.path.join(WORKDIR, "consistency_report.json"),
                     os.path.join(OUTDIR, "consistency_report.json"))
@@ -145,7 +145,8 @@ _run("evidence", "06_evidence_map.py", ev_args)
 # ---- copy intermediate artifacts into OUTDIR --------------------------------
 copy_files = ["mainline.json", "env_report.json", "pdf_report.json", "template_report.json",
               "metrics_report.json", "layout_plan.json", "build_log.json", "repair_log.json",
-              "consistency_report.json", "deck_spec.repaired.json"]
+              "consistency_report.json", "deck_spec.repaired.json", "spec_preflight_report.json",
+              "adapt_map.json", "deck_spec.adapted.json"]
 copied = []
 for fn in copy_files:
     src = os.path.join(WORKDIR, fn)
@@ -293,6 +294,8 @@ result = {
         "evidence_warning_details": ev_warnings[:10],
         "source_checks": ev.get("src_checks"),
         "figures_used": figures_used,
+        "adapted": bool((final_spec_obj.get("meta") or {}).get("adapted")),
+        "adapt_map": os.path.join(OUTDIR, "adapt_map.json") if os.path.exists(os.path.join(OUTDIR, "adapt_map.json")) else None,
         "deviations": deviations,
         "artifacts_copied": copied,
         "elapsed_s": round(time.time() - t0, 2),
