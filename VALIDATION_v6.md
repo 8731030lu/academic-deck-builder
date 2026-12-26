@@ -69,7 +69,7 @@
   额外发现早期合成 `ab-eval` 实验使用 `constraints.max_slides`/`output_contract.page_count` 与
   `starting_deck_pptx` 变体，但该 schema 不是当前平台样例契约；`spec_preflight` 的
   `find_existing_deck` 已可识别 `starting_deck_pptx`，SKILL 文案已补充该字段名。
-- **包审计**：25 个文件、352,743 bytes、最大单文件 28,252 bytes；无 `__pycache__`、无本地
+- **包审计**：25 个文件、353,305 bytes、最大单文件 28,252 bytes；无 `__pycache__`、无本地
   `C:\Users` 绝对路径、无 `PLAYGROUND_TOKEN`/Bearer 等令牌字符串；Linux 路径/渲染调用静态检查
   未发现 Windows 专属硬编码。
 - **Linux 实际容器验证**：已通过 GitHub Actions `ubuntu-latest`（run `51952771665`，
