@@ -16,7 +16,8 @@
   - 旧 deck 适配：3 页起始 deck 经 `04b → spec_preflight → 09`，
     `FINALIZE_SUCCESS`，`main_result.adapted=true`，`adapt_map.json` 已复制。
 - **平台状态**：未提交平台；平台配额 remaining=1，保留最后的提交机会；v3 评分快照未改动。
-  GitHub：已推送 `v6-candidate` 分支并通过 Actions `linux-preflight`（run `51952771665`）。
+  GitHub：已合并到 `main`（`v6-candidate` 分支保留）并通过 Actions `linux-preflight`
+  （run `51952771665`）。
 
 ## v6 变更
 
@@ -77,8 +78,8 @@
   - `tests/platform_preflight.py --skill . --check-fallbacks` 成功，且已把 v6 `spec_preflight.py`
     与 `tests/linux_v6_cleanroom.py`（普通 8 页 + 旧 deck 3 页）纳入该 job；
   - workflow 结论 `completed successfully`，artifact `linux-preflight-report` 已生成。
-- **GitHub 状态**：`bohrium/gh-stage` 已建并推送 `v6-candidate` 分支（提交 `380e7aa`）；
-  `main` 尚未合并，待确认最终候选后再 fast-forward；v6 尚未平台提交。
+- **GitHub 状态**：`bohrium/gh-stage` 的 `main` 已 fast-forward 到 v6（并保留 `v6-candidate` 分支）；
+  Ubuntu CI 已通过；v6 尚未平台提交。
 
 ## 复现命令（核心）
 

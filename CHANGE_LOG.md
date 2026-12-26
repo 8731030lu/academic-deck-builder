@@ -1,6 +1,6 @@
 # CHANGE_LOG.md — 版本记录
 
-## v6.0.0（2026-12-26，候选；已推送 GitHub 分支并通过 Ubuntu CI，未提交平台）
+## v6.0.0（2026-12-26，候选；已合并 GitHub main 并通过 Ubuntu CI，未提交平台）
 
 v5.0.1 平台 attempt 181180 得分 69.3333（partial，harbor_errors=0），低于 v2 72.0 / v3 71.0；
 复盘认为 v5 的复杂化功能与精简 SKILL 遗漏旧 deck 主路径稀释了收益。v6 不继续叠加高风险功能，
@@ -30,9 +30,10 @@ v5.0.1 平台 attempt 181180 得分 69.3333（partial，harbor_errors=0），低
   `skills/weekly-skill`，只用新 `input/work/output`、无预生成报告，经真实 soffice 跑通
   真实论文 9 页（27 claims/19 numbers/0 missing）与旧 deck 3 页（未填骨架 preflight 返回 1；
   `adapted=true`）；并在同一输出目录写入伪造旧 lint 报告后重跑 09，确认报告刷新且仍 success。
-- **Linux CI 与 GitHub**：v6 已推送 `v6-candidate` 分支并通过 GitHub Actions `linux-preflight`
-  （run `51952771665`，job `160628158309`，Ubuntu + 真实 soffice）：既有 platform_preflight 与新增
-  v6 clean-room（普通 + 旧 deck）检查均通过；artifact `linux-preflight-report` 已生成。
+- **Linux CI 与 GitHub**：v6 已合并到 GitHub `main`（并保留 `v6-candidate` 分支）并通过 GitHub Actions
+  `linux-preflight`（run `51952771665`，job `160628158309`，Ubuntu + 真实 soffice）：既有
+  platform_preflight 与新增 v6 clean-room（普通 + 旧 deck）检查均通过；artifact
+  `linux-preflight-report` 已生成。
 - **未做**：未提交平台（配额 remaining=1，保留）；v3 平台评分快照未改动；
   真实基础 Agent 对照、容器内字体行高校准仍待平台验证。
 
